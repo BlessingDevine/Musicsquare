@@ -77,7 +77,8 @@ const imprintById = new Map(imprints.map((i) => [i.imprint_id, i]));
 
 const cols = "song_id, title, album_title, track_number, created_at, release_status, primary_artist_id, primary_imprint_id";
 let week = await all(() => db.from("songs").select(cols).eq("release_status", "ready"));
-let waiting = true;
+// "Out today" only when something is actually held for this Friday; an issue of early releases alone says "this week".
+let waiting = week.length > 0;
 // Albums released early (release.mjs --apply mid-week) since the last issue, which that issue didn't announce:
 // they always go in, so an early release is never skipped (Robert, Nov 2026: "mention them in the next Drumroll").
 const early = new Set(); // "artist name::album"
