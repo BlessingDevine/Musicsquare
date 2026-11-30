@@ -21,6 +21,7 @@ import { createClient } from "@supabase/supabase-js";
 import { LABELS_ROOT, parseImprint } from "../catalog/scan.mjs";
 import { KINDS, VO_INBOX, voiceFiles } from "./jobs/voiceover.mjs";
 import { TAG, VB_LANGS, VOICES_ROOT, safe, transcribe, vb, vbUp, voiceFolder, voiceOwner } from "./jobs/voices.mjs";
+import { IMG_INBOX } from "./jobs/upscale.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "../..");
@@ -98,6 +99,13 @@ const JOBS = {
       ...(apply ? ["--apply"] : []),
     ],
   ],
+  // Upscale images in IMAGES/To upscale with Kandinsky ImageSR on this Mac's GPU.
+  upscale: ({ upsize, upcreat }, apply) => [[
+    job("upscale.mjs"),
+    "--factor", need(upsize ?? "4", /^[124]$/),
+    "--creativity", need(upcreat ?? "4", /^[0-8]$/),
+    ...(apply ? ["--apply"] : []),
+  ]],
   // Artist voices: speak lines in a Voicebox voice. Nothing to preview; it only adds new clips.
   voices: ({ vbprofile, vblines, vbinstruct }) => {
     const lines = (Array.isArray(vblines) ? vblines : []).map((l) => String(l).trim()).filter(Boolean);
@@ -633,6 +641,11 @@ createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/api/vo/files") return send(res, 200, await voList(url.searchParams.get("src")));
     if (req.method === "POST" && url.pathname === "/api/vo/open") {
       spawn("open", [voFolder((await body(req)).src)], { stdio: "ignore" });
+      return send(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && url.pathname === "/api/img/open") {
+      mkdirSync(IMG_INBOX, { recursive: true });
+      spawn("open", [IMG_INBOX], { stdio: "ignore" });
       return send(res, 200, { ok: true });
     }
     if (req.method === "POST" && url.pathname === "/api/vo/audition") {
