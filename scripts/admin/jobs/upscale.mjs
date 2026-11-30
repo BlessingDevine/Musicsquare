@@ -20,7 +20,8 @@ import { dirname, extname, join, parse, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LABELS_ROOT } from "../../catalog/scan.mjs";
 
-export const IMG_ROOT = join(LABELS_ROOT, "..", "IMAGES");
+// SQ_IMAGES_ROOT points a test copy of Admin (ADMIN_PORT=4748) at another folder, so tests never touch yours.
+export const IMG_ROOT = process.env.SQ_IMAGES_ROOT ? resolve(process.env.SQ_IMAGES_ROOT) : join(LABELS_ROOT, "..", "IMAGES");
 export const IMG_INBOX = join(IMG_ROOT, "To upscale");
 export const IMG_OUT = join(IMG_ROOT, "Upscaled");
 export const IMG_KINDS = new Set([".jpg", ".jpeg", ".png", ".webp", ".heic", ".tif", ".tiff", ".bmp"]);
@@ -106,7 +107,7 @@ async function main() {
     }
     const t = tiles(p.out.w) * tiles(p.out.h) * SECONDS_PER_TILE;
     total += t;
-    items.push({ n, src, p });
+    items.push({ n, src, p, tiles: tiles(p.out.w) * tiles(p.out.h) });
     console.log(`  ${n}: ${s.w}×${s.h} → ${p.out.w}×${p.out.h}  (about ${clock(t)})`);
     const stretch = Math.max(p.out.w / s.w, p.out.h / s.h);
     if (stretch > 8) console.log(`    ⚠ That's ${Math.round(stretch)}× bigger: most of the detail will be made up. Check it closely, or use a bigger original.`);
@@ -134,12 +135,34 @@ async function main() {
   }
   const child = spawn(PY, args, { env: { ...process.env, PYTHONUNBUFFERED: "1" } });
   let done = 0, buf = "";
+  // Progress: "PROGRESS <0-100>\t<words>" lines, which Admin turns into a bar (and keeps out of the log).
+  const allTiles = items.reduce((n, it) => n + it.tiles, 0);
+  let tilesDone = 0, tileInImage = 0, started = 0;
+  const progress = (words) => console.log(`PROGRESS ${Math.min(99, Math.floor((100 * tilesDone) / allTiles))}\t${words}`);
+  const where = () => {
+    const it = items[done];
+    if (!it) return "Finishing…";
+    const per = tilesDone ? (Date.now() - started) / 1000 / tilesDone : SECONDS_PER_TILE;
+    const left = Math.max(0, allTiles - tilesDone) * per;
+    return `${items.length > 1 ? `Image ${done + 1} of ${items.length} · ` : ""}${it.n} · piece ${Math.min(tileInImage + 1, it.tiles)} of ${it.tiles} · about ${clock(left)} left`;
+  };
+  console.log("PROGRESS 0\tLoading the upscaler (about 20 seconds)…");
   const onLine = (line) => {
-    if (line.startsWith("DONE ")) {
+    if (line === "READY") {
+      started = Date.now();
+      progress(where());
+    } else if (line === "TILE") {
+      tilesDone++;
+      tileInImage++;
+      progress(where());
+    } else if (line.startsWith("DONE ")) {
       const it = items[Number(line.slice(5).split("\t")[0]) - 1];
       if (it && existsSync(it.src)) freeMove(it.src, DONE);
+      tilesDone += Math.max(0, (it?.tiles ?? 0) - tileInImage); // the estimate can be a piece off
+      tileInImage = 0;
       done++;
-    } else if (line.trim() && !/Redirects are currently not supported|UserWarning|return torch\.|Attention backends are|Loading pipeline components/.test(line)) console.log(line);
+      progress(where());
+    } else if (line.trim() && !/^Loading the model|warnings\.warn|resource_tracker|Redirects are currently not supported|UserWarning|return torch\.|Attention backends are|Loading pipeline components/.test(line)) console.log(line);
   };
   for (const stream of [child.stdout, child.stderr])
     stream.on("data", (b) => {
@@ -154,6 +177,7 @@ async function main() {
   const code = await new Promise((r) => child.on("close", r));
   if (buf) onLine(buf);
   rmSync(tmp, { recursive: true, force: true });
+  console.log(`PROGRESS ${done === items.length ? 100 : Math.floor((100 * tilesDone) / allTiles)}\t${done} of ${items.length} done`);
   console.log(`\n${done} of ${items.length} done. Saved in ${dest === IMG_OUT ? "IMAGES/Upscaled" : dest}.`);
   if (code !== 0) fail("The upscaler stopped early (see the lines above).");
 }

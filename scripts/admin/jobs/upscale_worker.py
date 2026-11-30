@@ -45,6 +45,17 @@ def main() -> None:
     pipe = KandinskyImageSRPipeline.from_pretrained(MODEL, dtype=torch.bfloat16).to("mps")
     a.out.mkdir(parents=True, exist_ok=True)
 
+    # The model works through each picture in 1024 px pieces; say "TILE" after each, for the progress bar.
+    infer = pipe._infer_tiles
+
+    def counted(*args, **kwargs):
+        result = infer(*args, **kwargs)
+        print("TILE", flush=True)
+        return result
+
+    pipe._infer_tiles = counted
+    print("READY", flush=True)
+
     for i, (src, factor, name) in enumerate(a.item, 1):
         start = time.perf_counter()
         print(f"[{i}/{len(a.item)}] {Path(name).stem}…", flush=True)

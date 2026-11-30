@@ -11,7 +11,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, parse, posix, relative, resolve, sep } from "node:path";
@@ -100,11 +100,11 @@ const JOBS = {
     ],
   ],
   // Upscale images in IMAGES/To upscale with Kandinsky ImageSR on this Mac's GPU.
-  upscale: ({ upsize, upcreat, updest }, apply) => [[
+  // Results wait in IMAGES/Upscaled until Download moves them where you choose.
+  upscale: ({ upsize, upcreat }, apply) => [[
     job("upscale.mjs"),
     "--size", need(upsize ?? "4", /^(1|2|4|8k)$/),
     "--creativity", need(upcreat ?? "4", /^[0-8]$/),
-    "--dest", imgDest(updest),
     ...(apply ? ["--apply"] : []),
   ]],
   // Artist voices: speak lines in a Voicebox voice. Nothing to preview; it only adds new clips.
@@ -241,20 +241,58 @@ function voAudition(src, file) {
   });
 }
 
-// --- upscale images: uploads into To upscale, and where to save --------------------
+// --- upscale images: Upload → To upscale, Upscale → Upscaled, Download → a folder you choose ---
 
-// Results may only go to IMAGES/Upscaled or a folder picked in this Mac's own folder dialog.
-const imgPicked = new Set([resolve(IMG_OUT)]);
+const IMG_THUMBS = join(tmpdir(), "squaredrum-upscale-thumbs");
+const imgSavedTo = new Set(); // folders Download saved into, so "Show in Finder" may open them
+let imgLastSave = null;
 
-function imgDest(dest) {
-  const p = resolve(typeof dest === "string" && dest ? dest : IMG_OUT);
-  if (!imgPicked.has(p)) throw new Error("Choose where to save again.");
-  return p;
+/** Images waiting in a folder, with their sizes. */
+function imgList(dir = IMG_INBOX) {
+  mkdirSync(dir, { recursive: true });
+  return { files: imageFiles(dir).slice(0, 300).map((name) => ({ name, bytes: statSync(join(dir, name)).size, ...(imageSize(join(dir, name)) ?? {}) })) };
 }
 
-function imgList() {
-  mkdirSync(IMG_INBOX, { recursive: true });
-  return { files: imageFiles(IMG_INBOX).slice(0, 300).map((name) => ({ name, ...(imageSize(join(IMG_INBOX, name)) ?? {}) })) };
+/** A finished image in Upscaled, by name; anything else is refused. */
+function imgResult(name) {
+  const n = basename(String(name ?? ""));
+  if (!imageFiles(IMG_OUT).includes(n)) throw new Error("That image isn't waiting to be downloaded any more.");
+  return join(IMG_OUT, n);
+}
+
+/** A small JPEG of a finished image, made once, for the Download list. */
+function imgThumb(name) {
+  const file = imgResult(name);
+  mkdirSync(IMG_THUMBS, { recursive: true });
+  const thumb = join(IMG_THUMBS, `${statSync(file).mtimeMs}-${basename(file).replace(/[^\w.-]+/g, "_")}.jpg`);
+  if (!existsSync(thumb)) spawnSync("sips", ["-s", "format", "jpeg", "-Z", "320", file, "--out", thumb]);
+  if (!existsSync(thumb)) throw new Error("No preview for that image.");
+  return thumb;
+}
+
+/** Download: asks where to save (the Mac's folder window), then moves the chosen results there. */
+async function imgSave(names) {
+  const files = (Array.isArray(names) ? names : []).slice(0, 300).map(imgResult);
+  if (!files.length) throw new Error("Nothing to download.");
+  const folder = await pickFolder(`Save ${files.length > 1 ? `the ${files.length} upscaled images` : "the upscaled image"} in…`, imgLastSave && existsSync(imgLastSave) ? imgLastSave : null);
+  if (!folder) return { folder: null, saved: [] };
+  const saved = [];
+  for (const from of files) {
+    if (resolve(dirname(from)) === resolve(folder)) { saved.push(basename(from)); continue; }
+    const { name, ext } = parse(from);
+    let to = join(folder, `${name}${ext}`);
+    for (let n = 2; existsSync(to); n++) to = join(folder, `${name} ${n}${ext}`);
+    try {
+      renameSync(from, to);
+    } catch {
+      copyFileSync(from, to); // another disk: copy, then take it out of Upscaled
+      rmSync(from);
+    }
+    saved.push(basename(to));
+  }
+  imgSavedTo.add(resolve(folder));
+  imgLastSave = folder;
+  return { folder, saved };
 }
 
 /** Saves an uploaded image into To upscale under a safe, unused name. */
@@ -679,22 +717,21 @@ createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
     if (req.method === "POST" && url.pathname === "/api/img/open") {
-      const { dest } = await body(req);
-      const to = dest === undefined ? IMG_INBOX : imgDest(dest);
+      const { folder } = await body(req);
+      const to = folder && imgSavedTo.has(resolve(folder)) ? resolve(folder) : IMG_INBOX;
       mkdirSync(to, { recursive: true });
       spawn("open", [to], { stdio: "ignore" });
       return send(res, 200, { ok: true });
     }
     if (req.method === "GET" && url.pathname === "/api/img/files") return send(res, 200, imgList());
-    if (req.method === "POST" && url.pathname === "/api/img/upload") return send(res, 200, { name: await imgUpload(req, url.searchParams.get("name")) });
-    if (req.method === "POST" && url.pathname === "/api/img/pick-save") {
-      const { last } = await body(req);
-      const from = last && imgPicked.has(resolve(last)) && existsSync(last) ? resolve(last) : IMG_OUT;
-      mkdirSync(IMG_OUT, { recursive: true });
-      const folder = await pickFolder("Save the upscaled images in…", from);
-      if (folder) imgPicked.add(folder);
-      return send(res, 200, { folder });
+    if (req.method === "GET" && url.pathname === "/api/img/results") return send(res, 200, imgList(IMG_OUT));
+    if (req.method === "GET" && url.pathname === "/api/img/thumb") {
+      const thumb = imgThumb(url.searchParams.get("name"));
+      res.writeHead(200, { "content-type": "image/jpeg", "content-length": statSync(thumb).size, "cache-control": "no-store" });
+      return void (await pipeline(createReadStream(thumb), res));
     }
+    if (req.method === "POST" && url.pathname === "/api/img/upload") return send(res, 200, { name: await imgUpload(req, url.searchParams.get("name")) });
+    if (req.method === "POST" && url.pathname === "/api/img/save") return send(res, 200, await imgSave((await body(req)).names));
     if (req.method === "POST" && url.pathname === "/api/vo/audition") {
       const { src, file } = await body(req);
       return send(res, 200, await voAudition(src, file));

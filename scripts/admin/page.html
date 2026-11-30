@@ -211,6 +211,18 @@ form:not(:has(.f)) .actions{border-top:0;padding-top:0}
 .btn:disabled::before{background:var(--faint)}
 /* Clean voiceovers */
 .vo-drop{border-radius:16px;transition:background .15s}
+/* Upscale images */
+.img-row{display:flex;justify-content:space-between;gap:12px;background:var(--well);border-radius:10px;padding:9px 12px}
+.img-row span{overflow-wrap:anywhere;min-width:0}
+.img-row small{font-family:var(--mono);color:var(--mute);flex:none;text-align:right}
+.img-bar{height:10px;border-radius:99px;background:var(--well);overflow:hidden}
+.img-bar i{display:block;height:100%;width:0;background:var(--lime);border-radius:99px;transition:width .6s}
+.img-results{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
+.img-card{margin:0;display:grid;gap:8px;background:var(--well);border-radius:12px;padding:10px}
+.img-card img{width:100%;aspect-ratio:4/3;object-fit:contain;border-radius:8px;background:var(--glass-2)}
+.img-card figcaption{display:grid;gap:2px;min-width:0}
+.img-card figcaption span{overflow-wrap:anywhere;font-size:13px}
+.img-card small{font-family:var(--mono);color:var(--mute);font-size:11px}
 .vo-drop.over{background:var(--lime-soft);outline:2px dashed var(--ink);outline-offset:4px}
 .vo-src{display:flex;gap:10px;align-items:center;background:var(--well);border:0;border-radius:12px;padding:10px 12px;min-width:0;width:100%;text-align:left;cursor:pointer}
 .vo-src:hover{background:var(--glass-2)}
@@ -444,7 +456,7 @@ const JOBS = [
   { group: "Artists", id: "hold", s: "off air · back on", title: "Take off air / put back", what: "Takes an artist's music off the radio, GoSquare and squaredrum.com without deleting anything, or puts it back.", fields: ["artist", "action"], preview: true },
   { group: "Voiceovers", id: "voiceover", s: "To clean → Cleaned", title: "Clean voiceovers", what: "Takes away room noise, hum and background so only the voice is left. Upload recordings (WAV, MP3, phone memos, even video) or choose a folder, select a file and press Preview to hear it, set the strength by ear, then press Clean and choose where to save. Made for speech: it removes music too.", fields: ["vopanel", "vofmt", "volevel", "vostrength"] },
   { group: "Voiceovers", id: "voices", s: "Voicebox → Artist voices", title: "Artist voices", what: "Gives artists a speaking voice with Voicebox, the voice studio app on this Mac. Make a voice from 10–30 seconds of the artist speaking (you check the words), or pick a ready-made one. Then type lines: each line becomes a clip in VOICEOVERS/Artist voices/<artist>, and every clip is listened back to and flagged if the words don't match. Speaks only; it doesn't sing.", fields: ["vbpanel"] },
-  { group: "Images", id: "upscale", s: "To upscale → Upscaled", title: "Upscale images", what: "Makes images 2× or 4× bigger, 8K, or cleans them up at the same size, with the Kandinsky upscaler on this Mac. Upload images (or drag them in) and press Preview: it lists each one with the size it will come out at and about how long it takes (roughly 20 seconds per 1024-pixel piece, so an 8K picture takes about 20–40 minutes). Results are saved as PNG in IMAGES/Upscaled, or wherever you choose, and the originals move to IMAGES/Originals. It redraws detail: for artist faces keep creativity at 0–2 and compare with the original.", fields: ["imgpanel", "upsize", "upcreat"], preview: true },
+  { group: "Images", id: "upscale", s: "upload → upscale → download", title: "Upscale images", what: "Makes images 2× or 4× bigger, 8K, or cleans them up at the same size, with the Kandinsky upscaler on this Mac. Upload, choose the size, press Upscale and watch the progress, then Download: the Mac asks which folder to save in. It redraws detail, so for artist faces keep Detail at 0–2 and compare with the original.", fields: ["imgpanel", "upsize", "upcreat", "imggo", "imgprog", "imgresults"] },
   { group: "Checks", id: "audit", s: "read only", title: "Catalogue check", what: "Reports titles that look like file names, duplicate songs, albums without covers or Canvas, and which artists are missing a bio or photos. Changes nothing." },
 ];
 const ICONS = {
@@ -746,16 +758,16 @@ function field(name) {
     case "who": return `<label class="f"><span>Artist or song title</span><input id="f-who" type="text" name="who" required placeholder="e.g. Fizz, or Usiku Huu"></label>`;
     case "lang": return `<label class="f"><span>Language the songs are sung in</span><select id="f-lang" name="lang"><option value="en">English (and most songs)</option><option value="sw">Swahili</option><option value="sn">Shona</option><option value="ln">Lingala</option><option value="fr">French</option><option value="pt">Portuguese</option><option value="es">Spanish</option><option value="yo">Yoruba</option></select></label>`;
     case "handle": return `<label class="f"><span>Instagram handle</span><input id="f-handle" type="text" name="handle" placeholder="e.g. saka.sq (no @)"></label>`;
-    case "imgpanel": return `<div class="f vo-drop" id="img-drop"><span class="hint">Images</span>
-      <button class="vo-src" type="button" id="img-open" title="Show in Finder">${FOLDER}<code>IMAGES/To upscale</code><span class="hint">Show in Finder</span></button>
+    case "imgpanel": return `<div class="f vo-drop" id="img-drop"><span class="hint">1 · Upload</span>
       <div class="vo-btns"><button class="btn" type="button" id="img-up">Upload images</button><input type="file" id="img-file" multiple accept="image/*,.heic,.tif,.tiff" hidden></div>
-      <div class="vo-files" id="img-files"></div><span class="hint" id="img-note"></span></div>
-      <div class="f"><span class="hint">Save to</span>
-      <button class="vo-src" type="button" id="img-dest-open" title="Show in Finder">${FOLDER}<code id="img-dest-path">IMAGES/Upscaled</code><span class="hint">Show in Finder</span></button>
-      <div class="vo-btns"><button class="btn" type="button" id="img-dest-pick">Choose where to save…</button><button class="btn" type="button" id="img-dest-reset" hidden>Back to Upscaled</button></div>
-      <input type="hidden" name="updest" id="f-updest" value=""></div>`;
-    case "upsize": return `<label class="f"><span>Size</span><select id="f-upsize" name="upsize"><option value="4">4× bigger</option><option value="2">2× bigger</option><option value="8k">8K (8192 px on the longest side)</option><option value="1">Same size, cleaned up</option></select></label>`;
-    case "upcreat": return `<label class="f"><span>Creativity: how much new detail it draws</span><select id="f-upcreat" name="upcreat">${[0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => `<option value="${n}" ${n === 4 ? "selected" : ""}>${n}${n === 0 ? " · stays closest to the original" : n === 2 ? " · faces and text" : n === 4 ? " · default" : n === 8 ? " · most new detail" : ""}</option>`).join("")}</select></label>`;
+      <div class="vo-files" id="img-files"></div><span class="hint" id="img-note"></span></div>`;
+    case "upsize": return `<label class="f"><span>2 · Size</span><select id="f-upsize" name="upsize"><option value="4">4× bigger</option><option value="2">2× bigger</option><option value="8k">8K (8192 px on the longest side)</option><option value="1">Same size, cleaned up</option></select></label>`;
+    case "upcreat": return `<label class="f"><span>Detail: how much new detail it draws</span><select id="f-upcreat" name="upcreat">${[0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => `<option value="${n}" ${n === 4 ? "selected" : ""}>${n}${n === 0 ? " · stays closest to the original" : n === 2 ? " · faces and text" : n === 4 ? " · default" : n === 8 ? " · most new detail" : ""}</option>`).join("")}</select></label>`;
+    case "imggo": return `<div class="actions"><button class="btn primary" type="button" id="img-go" disabled>Upscale</button><span class="hint" id="img-go-hint">Upload images first.</span></div>`;
+    case "imgprog": return `<div class="f img-prog" id="img-prog" hidden><div class="img-bar"><i id="img-bar"></i></div><span class="hint" id="img-prog-text"></span></div>`;
+    case "imgresults": return `<div class="f" id="img-results-box" hidden><span class="hint">3 · Download</span>
+      <div class="img-results" id="img-results"></div>
+      <div class="vo-btns"><button class="btn primary" type="button" id="img-dl-all">Download all</button><button class="btn" type="button" id="img-saved-open" hidden>Show in Finder</button></div><span class="hint" id="img-dl-note"></span></div>`;
     case "vopanel": return `<div class="f vo-drop" id="vo-drop"><span class="hint">Recordings</span>
       <button class="vo-src" type="button" id="vo-open" title="Show in Finder">${FOLDER}<code id="vo-path">VOICEOVERS/To clean</code><span class="hint">Show in Finder</span></button>
       <div class="vo-btns"><button class="btn" type="button" id="vo-up">Upload files</button><button class="btn" type="button" id="vo-pick">Choose a folder…</button><button class="btn" type="button" id="vo-inbox" hidden>Back to To clean</button><input type="file" id="vo-file" multiple accept="audio/*,video/*,.m4a,.caf,.aif,.aiff,.opus" hidden></div>
@@ -849,7 +861,18 @@ function voPanel() {
 
 function voNote(msg) { const n = $("vo-note"); if (n) n.textContent = msg; }
 
-// --- Upscale images: uploads, the waiting list and where to save ---
+// --- Upscale images: Upload → Size → Upscale (with progress) → Download → choose a folder ---
+const img = { waiting: [], saved: "", running: false };
+const imgTiles = (n) => Math.max(1, Math.ceil((n - 1024) / 768) + 1);
+const imgClock = (s) => (s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} hours`);
+/** The size a picture comes out at for the chosen Size (same rule as jobs/upscale.mjs). */
+function imgOut(f, size) {
+  if (!f.w) return null;
+  if (size !== "8k") return { w: f.w * Number(size), h: f.h * Number(size) };
+  const long = Math.max(f.w, f.h);
+  return f.w >= f.h ? { w: 8192, h: Math.round((f.h * 8192) / f.w) } : { w: Math.round((f.w * 8192) / f.h), h: 8192 };
+}
+
 function imgPanel() {
   const fileIn = $("img-file");
   $("img-up").onclick = () => fileIn.click();
@@ -858,34 +881,38 @@ function imgPanel() {
   drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
   drop.ondragleave = () => drop.classList.remove("over");
   drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); imgUpload([...e.dataTransfer.files]); };
-  $("img-open").onclick = () => api("/api/img/open", { method: "POST", body: "{}" }).catch((e) => imgNote(e.message));
-  $("img-dest-open").onclick = () => api("/api/img/open", { method: "POST", body: JSON.stringify({ dest: $("f-updest").value }) }).catch((e) => imgNote(e.message));
-  $("img-dest-pick").onclick = async () => {
-    imgNote("Choose a folder in the window that opened…");
-    try {
-      const { folder } = await api("/api/img/pick-save", { method: "POST", body: JSON.stringify({ last: $("f-updest").value }) });
-      if (!folder) return imgNote("No folder chosen; still saving to the same place.");
-      imgDest(folder);
-      imgNote("");
-    } catch (e) { imgNote(e.message); }
-  };
-  $("img-dest-reset").onclick = () => imgDest("");
+  $("f-upsize").onchange = $("f-upcreat").onchange = imgDraw;
+  $("img-go").onclick = imgGo;
+  $("img-dl-all").onclick = () => imgDownload([...document.querySelectorAll("#img-results [data-name]")].map((b) => b.dataset.name));
+  $("img-saved-open").onclick = () => api("/api/img/open", { method: "POST", body: JSON.stringify({ folder: img.saved }) }).catch(() => {});
   imgRefresh();
+  imgResults();
 }
 function imgNote(msg) { const n = $("img-note"); if (n) n.textContent = msg; }
-function imgDest(folder) {
-  $("f-updest").value = folder;
-  $("img-dest-path").textContent = folder || "IMAGES/Upscaled";
-  $("img-dest-reset").hidden = !folder;
-  lockApply();
+
+/** The waiting list, each with the size it will come out at and about how long it takes. */
+function imgDraw() {
+  const list = $("img-files"), go = $("img-go");
+  if (!list) return;
+  const size = $("f-upsize").value;
+  let total = 0, ok = 0;
+  list.innerHTML = img.waiting.map((f) => {
+    const o = imgOut(f, size);
+    const past = o && Math.max(o.w, o.h) > 8192;
+    const t = o && !past ? imgTiles(o.w) * imgTiles(o.h) * 18 : 0;
+    if (o && !past) { total += t; ok++; }
+    const right = !o ? "can't read" : past ? `${f.w}×${f.h} → too big, choose 8K` : `${f.w}×${f.h} → ${o.w}×${o.h} · ~${imgClock(t)}`;
+    return `<div class="img-row"><span>${esc(f.name)}</span><small>${right}</small></div>`;
+  }).join("");
+  if (!go || img.running) return;
+  go.disabled = !ok;
+  $("img-go-hint").textContent = ok ? `${ok} image${ok > 1 ? "s" : ""}, about ${imgClock(total + 20)} in all.` : img.waiting.length ? "Nothing to upscale at this size." : "Upload images first.";
 }
 async function imgRefresh() {
-  const list = $("img-files");
-  if (!list) return;
   try {
-    const { files } = await api("/api/img/files");
-    list.innerHTML = files.map((f) => `<div class="vo-files-row" style="display:flex;justify-content:space-between;gap:12px;background:var(--well);border-radius:10px;padding:9px 12px"><span style="overflow-wrap:anywhere;min-width:0">${esc(f.name)}</span><small style="font-family:var(--mono);color:var(--mute);flex:none">${f.w ? `${f.w}×${f.h}` : "?"}</small></div>`).join("");
-    imgNote(files.length ? `${files.length} image${files.length > 1 ? "s" : ""} waiting. Drag more onto this box to upload.` : "Nothing waiting. Upload images or drag them onto this box.");
+    img.waiting = (await api("/api/img/files")).files;
+    imgDraw();
+    imgNote(img.waiting.length ? `${img.waiting.length} image${img.waiting.length > 1 ? "s" : ""} ready to upscale. Drag more onto this box to add them.` : "Upload images, or drag them onto this box.");
   } catch (e) { imgNote(e.message); }
 }
 async function imgUpload(files) {
@@ -896,9 +923,66 @@ async function imgUpload(files) {
     const j = await r.json().catch(() => ({}));
     if (!r.ok) { imgNote(`${f.name}: ${j.error ?? "upload failed."}`); return imgRefresh(); }
   }
-  lockApply();
   await imgRefresh();
-  imgNote(`Uploaded ${files.length} to IMAGES/To upscale. Press Preview.`);
+}
+
+async function imgGo() {
+  const go = $("img-go");
+  go.disabled = true;
+  img.running = true;
+  $("img-go-hint").textContent = "Upscaling… you can leave this page open.";
+  imgProgress(0, "Starting…");
+  try {
+    const { id } = await api("/api/run", { method: "POST", body: JSON.stringify({ name: "upscale", form: { upsize: $("f-upsize").value, upcreat: $("f-upcreat").value }, apply: true }) });
+    jobId = id; seen = 0; out.textContent = "";
+    watch();
+  } catch (e) { img.running = false; $("img-go-hint").textContent = e.message; go.disabled = false; $("img-prog").hidden = true; }
+}
+function imgProgress(pct, words) {
+  const box = $("img-prog");
+  if (!box) return;
+  box.hidden = false;
+  $("img-bar").style.background = "";
+  $("img-bar").style.width = `${pct}%`;
+  $("img-prog-text").textContent = `${pct}% · ${words}`;
+}
+function imgDone(ok) {
+  img.running = false;
+  if (!ok && $("img-prog-text")) { $("img-prog-text").textContent = `Stopped · ${$("img-prog-text").textContent.replace(/^\d+% · /, "")}`; $("img-bar").style.background = "var(--red, #e5484d)"; }
+  $("img-go-hint").textContent = ok ? "Done. Download the results below." : "It stopped before finishing; the log below says why.";
+  imgRefresh();
+  imgResults();
+}
+
+/** Finished images, waiting to be downloaded. */
+async function imgResults() {
+  const box = $("img-results-box");
+  if (!box) return;
+  try {
+    const { files } = await api("/api/img/results");
+    box.hidden = !files.length && !img.saved;
+    const grid = $("img-results");
+    grid.innerHTML = files.map((f) => `<figure class="img-card"><img alt="" data-thumb="${esc(f.name)}"><figcaption><span>${esc(f.name)}</span><small>${f.w ?? "?"}×${f.h ?? "?"} · ${(f.bytes / 1048576).toFixed(1)} MB</small></figcaption><button class="btn" type="button" data-name="${esc(f.name)}">Download</button></figure>`).join("");
+    $("img-dl-all").hidden = files.length < 2;
+    for (const b of grid.querySelectorAll("button[data-name]")) b.onclick = () => imgDownload([b.dataset.name]);
+    for (const im of grid.querySelectorAll("img[data-thumb]")) {
+      fetch(`/api/img/thumb?name=${encodeURIComponent(im.dataset.thumb)}`, { headers: { "x-admin-token": TOKEN } })
+        .then((r) => (r.ok ? r.blob() : null)).then((b) => { if (b) im.src = URL.createObjectURL(b); }).catch(() => {});
+    }
+    if (!files.length && !img.saved) $("img-dl-note").textContent = "";
+  } catch (e) { $("img-dl-note").textContent = e.message; }
+}
+async function imgDownload(names) {
+  if (!names.length) return;
+  $("img-dl-note").textContent = "Choose a folder in the window that opened…";
+  try {
+    const { folder, saved } = await api("/api/img/save", { method: "POST", body: JSON.stringify({ names }) });
+    if (!folder) { $("img-dl-note").textContent = "Not saved: no folder chosen."; return; }
+    img.saved = folder;
+    $("img-saved-open").hidden = false;
+    $("img-dl-note").textContent = `Saved ${saved.length} image${saved.length > 1 ? "s" : ""} to ${folder}`;
+    imgResults();
+  } catch (e) { $("img-dl-note").textContent = e.message; }
 }
 
 function voUse(folder) {
@@ -1290,7 +1374,9 @@ function choose(id, prefill) {
   $("crumb").textContent = `Squaredrum / ${active.group}`;
   $("title").textContent = active.title;
   $("what").textContent = active.what;
-  const buttons = active.id === "voiceover"
+  const buttons = active.id === "upscale"
+    ? ""
+    : active.id === "voiceover"
     ? `<div class="actions"><button class="btn primary" type="button" id="vo-clean" disabled>Clean</button><span class="hint" id="vo-sel">Select a file first.</span></div>`
     : active.id === "voices"
     ? `<div class="actions"><button class="btn primary" type="button" id="vb-speak" disabled>Speak</button><span class="hint" id="vb-hint">Checking Voicebox…</span></div>`
@@ -1356,7 +1442,7 @@ function lockApply() {
   if (a) { a.disabled = true; $("apply-hint").textContent = "Preview first to see what will change."; }
 }
 
-form.addEventListener("submit", (e) => { e.preventDefault(); if (active?.id !== "voiceover" && active?.id !== "voices") run(false); });
+form.addEventListener("submit", (e) => { e.preventDefault(); if (!["voiceover", "voices", "upscale"].includes(active?.id)) run(false); });
 
 async function run(apply) {
   const v = values();
@@ -1389,6 +1475,11 @@ function watch() {
     try { j = await api(`/api/job?from=${seen}`); } catch { polling = setTimeout(tick, 1500); return; }
     if (!j) return;
     if (j.id !== jobId) { jobId = j.id; seen = 0; out.textContent = ""; return tick(); }
+    if (j.name === "upscale" && j.lines.length) {
+      const prog = j.lines.filter((l) => l.startsWith("PROGRESS ")).pop();
+      if (prog && active?.id === "upscale") { const [pct, words] = prog.slice(9).split("\t"); imgProgress(Number(pct), words ?? ""); }
+      j.lines = j.lines.filter((l) => !l.startsWith("PROGRESS "));
+    }
     if (j.lines.length) {
       const atBottom = out.scrollTop + out.clientHeight >= out.scrollHeight - 30;
       out.classList.remove("empty");
@@ -1411,7 +1502,7 @@ function watch() {
     const a = $("apply");
     if (a && !j.apply && j.ok && previewed && active?.id === j.name) { a.disabled = false; $("apply-hint").textContent = "Runs it for real."; }
     if (j.apply && j.ok) { previewed = null; if (a) a.disabled = true; META = await api("/api/meta").catch(() => META); }
-    if (j.apply && j.name === "upscale" && active?.id === "upscale") imgRefresh();
+    if (j.apply && j.name === "upscale" && active?.id === "upscale") imgDone(j.ok);
     loadOverview();
     if (j.name === "voiceover" && active?.id === "voiceover") voDone(j.ok);
     if (j.name === "voices" && active?.id === "voices") vbDone(j.ok);
