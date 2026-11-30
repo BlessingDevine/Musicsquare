@@ -2,9 +2,12 @@
 # Run by upscale.mjs with the Python in ~/Sites/kandinsky-image-sr/.venv, which has the
 # local Mac patch (mac-mps.patch) applied.
 #
-#   python upscale_worker.py --factor 4 --creativity 4 --out <folder> <image> [<image> ...]
+#   python upscale_worker.py --creativity 4 --out <folder> --item <image> <factor 1|2|4> <name> [--item ...]
 #
-# Prints one "DONE <input>\t<output>" line per finished image, so the caller knows what to move.
+# <image> is what the model reads (upscale.mjs may hand it a resized copy, e.g. for 8K);
+# <name> is the file name to save, e.g. "Cover (8K).png".
+# Prints one "DONE <n>\t<output>" line per finished image (n counts from 1), so the caller
+# knows which original to move.
 
 import argparse
 import sys
@@ -18,21 +21,21 @@ from kandinsky_image_sr.png import save_png
 MODEL = "kandinskylab/Kandinsky-ImageSR-2.0"
 
 
-def free_name(folder: Path, stem: str, factor: int) -> Path:
-    tag = "enhanced" if factor == 1 else f"x{factor}"
-    for n in range(1, 1000):
-        p = folder / f"{stem} ({tag}{'' if n == 1 else f' {n}'}).png"
-        if not p.exists():
-            return p
-    raise SystemExit(f"No free name for {stem}")
+def free_path(folder: Path, name: str) -> Path:
+    p = folder / name
+    stem, ext = p.stem, p.suffix
+    n = 2
+    while p.exists():
+        p = folder / f"{stem} {n}{ext}"
+        n += 1
+    return p
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--factor", type=int, choices=(1, 2, 4), required=True)
     ap.add_argument("--creativity", type=int, choices=range(0, 9), required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("images", type=Path, nargs="+")
+    ap.add_argument("--item", nargs=3, action="append", metavar=("IMAGE", "FACTOR", "NAME"), required=True)
     a = ap.parse_args()
 
     if not torch.backends.mps.is_available():
@@ -42,15 +45,15 @@ def main() -> None:
     pipe = KandinskyImageSRPipeline.from_pretrained(MODEL, dtype=torch.bfloat16).to("mps")
     a.out.mkdir(parents=True, exist_ok=True)
 
-    for i, src in enumerate(a.images, 1):
+    for i, (src, factor, name) in enumerate(a.item, 1):
         start = time.perf_counter()
-        print(f"[{i}/{len(a.images)}] {src.name}…", flush=True)
+        print(f"[{i}/{len(a.item)}] {Path(name).stem}…", flush=True)
         with torch.inference_mode():
-            image = pipe(str(src), upscale_factor=a.factor, creativity=a.creativity).images[0]
-        dest = free_name(a.out, src.stem, a.factor)
+            image = pipe(src, upscale_factor=int(factor), creativity=a.creativity).images[0]
+        dest = free_path(a.out, name)
         save_png(image, dest)
         print(f"   {image.size[0]}×{image.size[1]} in {time.perf_counter() - start:.0f} s → {dest.name}", flush=True)
-        print(f"DONE {src}\t{dest}", flush=True)
+        print(f"DONE {i}\t{dest}", flush=True)
         torch.mps.empty_cache()
 
 

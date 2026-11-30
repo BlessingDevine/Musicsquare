@@ -444,7 +444,7 @@ const JOBS = [
   { group: "Artists", id: "hold", s: "off air · back on", title: "Take off air / put back", what: "Takes an artist's music off the radio, GoSquare and squaredrum.com without deleting anything, or puts it back.", fields: ["artist", "action"], preview: true },
   { group: "Voiceovers", id: "voiceover", s: "To clean → Cleaned", title: "Clean voiceovers", what: "Takes away room noise, hum and background so only the voice is left. Upload recordings (WAV, MP3, phone memos, even video) or choose a folder, select a file and press Preview to hear it, set the strength by ear, then press Clean and choose where to save. Made for speech: it removes music too.", fields: ["vopanel", "vofmt", "volevel", "vostrength"] },
   { group: "Voiceovers", id: "voices", s: "Voicebox → Artist voices", title: "Artist voices", what: "Gives artists a speaking voice with Voicebox, the voice studio app on this Mac. Make a voice from 10–30 seconds of the artist speaking (you check the words), or pick a ready-made one. Then type lines: each line becomes a clip in VOICEOVERS/Artist voices/<artist>, and every clip is listened back to and flagged if the words don't match. Speaks only; it doesn't sing.", fields: ["vbpanel"] },
-  { group: "Images", id: "upscale", s: "To upscale → Upscaled", title: "Upscale images", what: "Makes images 2× or 4× bigger, or cleans them up at the same size, with the Kandinsky upscaler on this Mac. Put images in IMAGES/To upscale and press Preview: it lists each one with the size it will come out at and about how long it takes (roughly 20 seconds per 1024-pixel piece). Results are saved as PNG in IMAGES/Upscaled and the originals move to Originals. It redraws detail: for artist faces keep creativity at 0–2 and compare with the original.", fields: ["imgpanel", "upsize", "upcreat"], preview: true },
+  { group: "Images", id: "upscale", s: "To upscale → Upscaled", title: "Upscale images", what: "Makes images 2× or 4× bigger, 8K, or cleans them up at the same size, with the Kandinsky upscaler on this Mac. Upload images (or drag them in) and press Preview: it lists each one with the size it will come out at and about how long it takes (roughly 20 seconds per 1024-pixel piece, so an 8K picture takes about 20–40 minutes). Results are saved as PNG in IMAGES/Upscaled, or wherever you choose, and the originals move to IMAGES/Originals. It redraws detail: for artist faces keep creativity at 0–2 and compare with the original.", fields: ["imgpanel", "upsize", "upcreat"], preview: true },
   { group: "Checks", id: "audit", s: "read only", title: "Catalogue check", what: "Reports titles that look like file names, duplicate songs, albums without covers or Canvas, and which artists are missing a bio or photos. Changes nothing." },
 ];
 const ICONS = {
@@ -746,8 +746,15 @@ function field(name) {
     case "who": return `<label class="f"><span>Artist or song title</span><input id="f-who" type="text" name="who" required placeholder="e.g. Fizz, or Usiku Huu"></label>`;
     case "lang": return `<label class="f"><span>Language the songs are sung in</span><select id="f-lang" name="lang"><option value="en">English (and most songs)</option><option value="sw">Swahili</option><option value="sn">Shona</option><option value="ln">Lingala</option><option value="fr">French</option><option value="pt">Portuguese</option><option value="es">Spanish</option><option value="yo">Yoruba</option></select></label>`;
     case "handle": return `<label class="f"><span>Instagram handle</span><input id="f-handle" type="text" name="handle" placeholder="e.g. saka.sq (no @)"></label>`;
-    case "imgpanel": return `<div class="f"><span class="hint">Images</span><button class="vo-src" type="button" id="img-open" title="Show in Finder">${FOLDER}<code>IMAGES/To upscale</code><span class="hint">Show in Finder</span></button></div>`;
-    case "upsize": return `<label class="f"><span>Size</span><select id="f-upsize" name="upsize"><option value="4">4× bigger</option><option value="2">2× bigger</option><option value="1">Same size, cleaned up</option></select></label>`;
+    case "imgpanel": return `<div class="f vo-drop" id="img-drop"><span class="hint">Images</span>
+      <button class="vo-src" type="button" id="img-open" title="Show in Finder">${FOLDER}<code>IMAGES/To upscale</code><span class="hint">Show in Finder</span></button>
+      <div class="vo-btns"><button class="btn" type="button" id="img-up">Upload images</button><input type="file" id="img-file" multiple accept="image/*,.heic,.tif,.tiff" hidden></div>
+      <div class="vo-files" id="img-files"></div><span class="hint" id="img-note"></span></div>
+      <div class="f"><span class="hint">Save to</span>
+      <button class="vo-src" type="button" id="img-dest-open" title="Show in Finder">${FOLDER}<code id="img-dest-path">IMAGES/Upscaled</code><span class="hint">Show in Finder</span></button>
+      <div class="vo-btns"><button class="btn" type="button" id="img-dest-pick">Choose where to save…</button><button class="btn" type="button" id="img-dest-reset" hidden>Back to Upscaled</button></div>
+      <input type="hidden" name="updest" id="f-updest" value=""></div>`;
+    case "upsize": return `<label class="f"><span>Size</span><select id="f-upsize" name="upsize"><option value="4">4× bigger</option><option value="2">2× bigger</option><option value="8k">8K (8192 px on the longest side)</option><option value="1">Same size, cleaned up</option></select></label>`;
     case "upcreat": return `<label class="f"><span>Creativity: how much new detail it draws</span><select id="f-upcreat" name="upcreat">${[0, 1, 2, 3, 4, 5, 6, 7, 8].map((n) => `<option value="${n}" ${n === 4 ? "selected" : ""}>${n}${n === 0 ? " · stays closest to the original" : n === 2 ? " · faces and text" : n === 4 ? " · default" : n === 8 ? " · most new detail" : ""}</option>`).join("")}</select></label>`;
     case "vopanel": return `<div class="f vo-drop" id="vo-drop"><span class="hint">Recordings</span>
       <button class="vo-src" type="button" id="vo-open" title="Show in Finder">${FOLDER}<code id="vo-path">VOICEOVERS/To clean</code><span class="hint">Show in Finder</span></button>
@@ -841,6 +848,58 @@ function voPanel() {
 }
 
 function voNote(msg) { const n = $("vo-note"); if (n) n.textContent = msg; }
+
+// --- Upscale images: uploads, the waiting list and where to save ---
+function imgPanel() {
+  const fileIn = $("img-file");
+  $("img-up").onclick = () => fileIn.click();
+  fileIn.onchange = () => { imgUpload([...fileIn.files]); fileIn.value = ""; };
+  const drop = $("img-drop");
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+  drop.ondragleave = () => drop.classList.remove("over");
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); imgUpload([...e.dataTransfer.files]); };
+  $("img-open").onclick = () => api("/api/img/open", { method: "POST", body: "{}" }).catch((e) => imgNote(e.message));
+  $("img-dest-open").onclick = () => api("/api/img/open", { method: "POST", body: JSON.stringify({ dest: $("f-updest").value }) }).catch((e) => imgNote(e.message));
+  $("img-dest-pick").onclick = async () => {
+    imgNote("Choose a folder in the window that opened…");
+    try {
+      const { folder } = await api("/api/img/pick-save", { method: "POST", body: JSON.stringify({ last: $("f-updest").value }) });
+      if (!folder) return imgNote("No folder chosen; still saving to the same place.");
+      imgDest(folder);
+      imgNote("");
+    } catch (e) { imgNote(e.message); }
+  };
+  $("img-dest-reset").onclick = () => imgDest("");
+  imgRefresh();
+}
+function imgNote(msg) { const n = $("img-note"); if (n) n.textContent = msg; }
+function imgDest(folder) {
+  $("f-updest").value = folder;
+  $("img-dest-path").textContent = folder || "IMAGES/Upscaled";
+  $("img-dest-reset").hidden = !folder;
+  lockApply();
+}
+async function imgRefresh() {
+  const list = $("img-files");
+  if (!list) return;
+  try {
+    const { files } = await api("/api/img/files");
+    list.innerHTML = files.map((f) => `<div class="vo-files-row" style="display:flex;justify-content:space-between;gap:12px;background:var(--well);border-radius:10px;padding:9px 12px"><span style="overflow-wrap:anywhere;min-width:0">${esc(f.name)}</span><small style="font-family:var(--mono);color:var(--mute);flex:none">${f.w ? `${f.w}×${f.h}` : "?"}</small></div>`).join("");
+    imgNote(files.length ? `${files.length} image${files.length > 1 ? "s" : ""} waiting. Drag more onto this box to upload.` : "Nothing waiting. Upload images or drag them onto this box.");
+  } catch (e) { imgNote(e.message); }
+}
+async function imgUpload(files) {
+  if (!files.length) return;
+  for (const [i, f] of files.entries()) {
+    imgNote(`Uploading ${i + 1} of ${files.length}: ${f.name}…`);
+    const r = await fetch(`/api/img/upload?name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "x-admin-token": TOKEN }, body: f });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { imgNote(`${f.name}: ${j.error ?? "upload failed."}`); return imgRefresh(); }
+  }
+  lockApply();
+  await imgRefresh();
+  imgNote(`Uploaded ${files.length} to IMAGES/To upscale. Press Preview.`);
+}
 
 function voUse(folder) {
   voStop();
@@ -1250,7 +1309,7 @@ function choose(id, prefill) {
   form.oninput = form.onchange = () => lockApply();
   if (active.id === "voiceover") voPanel();
   if (active.id === "voices") vbPanel();
-  if (active.id === "upscale") $("img-open").onclick = () => api("/api/img/open", { method: "POST", body: "{}" }).catch(() => {});
+  if (active.id === "upscale") imgPanel();
   const applyBtn = $("apply");
   if (applyBtn) applyBtn.onclick = () => run(true);
 }
@@ -1352,6 +1411,7 @@ function watch() {
     const a = $("apply");
     if (a && !j.apply && j.ok && previewed && active?.id === j.name) { a.disabled = false; $("apply-hint").textContent = "Runs it for real."; }
     if (j.apply && j.ok) { previewed = null; if (a) a.disabled = true; META = await api("/api/meta").catch(() => META); }
+    if (j.apply && j.name === "upscale" && active?.id === "upscale") imgRefresh();
     loadOverview();
     if (j.name === "voiceover" && active?.id === "voiceover") voDone(j.ok);
     if (j.name === "voices" && active?.id === "voices") vbDone(j.ok);

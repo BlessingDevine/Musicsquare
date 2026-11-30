@@ -21,7 +21,7 @@ import { createClient } from "@supabase/supabase-js";
 import { LABELS_ROOT, parseImprint } from "../catalog/scan.mjs";
 import { KINDS, VO_INBOX, voiceFiles } from "./jobs/voiceover.mjs";
 import { TAG, VB_LANGS, VOICES_ROOT, safe, transcribe, vb, vbUp, voiceFolder, voiceOwner } from "./jobs/voices.mjs";
-import { IMG_INBOX } from "./jobs/upscale.mjs";
+import { IMG_INBOX, IMG_KINDS, IMG_OUT, imageFiles, imageSize } from "./jobs/upscale.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "../..");
@@ -100,10 +100,11 @@ const JOBS = {
     ],
   ],
   // Upscale images in IMAGES/To upscale with Kandinsky ImageSR on this Mac's GPU.
-  upscale: ({ upsize, upcreat }, apply) => [[
+  upscale: ({ upsize, upcreat, updest }, apply) => [[
     job("upscale.mjs"),
-    "--factor", need(upsize ?? "4", /^[124]$/),
+    "--size", need(upsize ?? "4", /^(1|2|4|8k)$/),
     "--creativity", need(upcreat ?? "4", /^[0-8]$/),
+    "--dest", imgDest(updest),
     ...(apply ? ["--apply"] : []),
   ]],
   // Artist voices: speak lines in a Voicebox voice. Nothing to preview; it only adds new clips.
@@ -238,6 +239,40 @@ function voAudition(src, file) {
       code === 0 ? done({ ok: true }) : failed(new Error(strip(out).trim().split("\n").slice(-3).join(" ") || "The audition failed."));
     });
   });
+}
+
+// --- upscale images: uploads into To upscale, and where to save --------------------
+
+// Results may only go to IMAGES/Upscaled or a folder picked in this Mac's own folder dialog.
+const imgPicked = new Set([resolve(IMG_OUT)]);
+
+function imgDest(dest) {
+  const p = resolve(typeof dest === "string" && dest ? dest : IMG_OUT);
+  if (!imgPicked.has(p)) throw new Error("Choose where to save again.");
+  return p;
+}
+
+function imgList() {
+  mkdirSync(IMG_INBOX, { recursive: true });
+  return { files: imageFiles(IMG_INBOX).slice(0, 300).map((name) => ({ name, ...(imageSize(join(IMG_INBOX, name)) ?? {}) })) };
+}
+
+/** Saves an uploaded image into To upscale under a safe, unused name. */
+async function imgUpload(req, rawName) {
+  const { name: stem, ext } = parse(basename(String(rawName ?? "")).replace(/[\u0000-\u001f/\\:]/g, "").replace(/^\.+/, ""));
+  if (!stem || !IMG_KINDS.has(ext.toLowerCase())) throw new Error("Only JPG, PNG, WebP, HEIC or TIFF images can be uploaded.");
+  if (Number(req.headers["content-length"] ?? 0) > 500 * 1024 ** 2) throw new Error("That image is over 500 MB.");
+  mkdirSync(IMG_INBOX, { recursive: true });
+  const short = stem.slice(0, 150);
+  let to = join(IMG_INBOX, `${short}${ext}`);
+  for (let n = 2; existsSync(to); n++) to = join(IMG_INBOX, `${short} ${n}${ext}`);
+  try {
+    await pipeline(req, createWriteStream(to, { flags: "wx" }));
+  } catch (e) {
+    rmSync(to, { force: true });
+    throw e;
+  }
+  return basename(to);
 }
 
 // --- artist voices: Voicebox voices, and new voices from a recording or a ready-made voice ---
@@ -644,9 +679,21 @@ createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
     if (req.method === "POST" && url.pathname === "/api/img/open") {
-      mkdirSync(IMG_INBOX, { recursive: true });
-      spawn("open", [IMG_INBOX], { stdio: "ignore" });
+      const { dest } = await body(req);
+      const to = dest === undefined ? IMG_INBOX : imgDest(dest);
+      mkdirSync(to, { recursive: true });
+      spawn("open", [to], { stdio: "ignore" });
       return send(res, 200, { ok: true });
+    }
+    if (req.method === "GET" && url.pathname === "/api/img/files") return send(res, 200, imgList());
+    if (req.method === "POST" && url.pathname === "/api/img/upload") return send(res, 200, { name: await imgUpload(req, url.searchParams.get("name")) });
+    if (req.method === "POST" && url.pathname === "/api/img/pick-save") {
+      const { last } = await body(req);
+      const from = last && imgPicked.has(resolve(last)) && existsSync(last) ? resolve(last) : IMG_OUT;
+      mkdirSync(IMG_OUT, { recursive: true });
+      const folder = await pickFolder("Save the upscaled images in…", from);
+      if (folder) imgPicked.add(folder);
+      return send(res, 200, { folder });
     }
     if (req.method === "POST" && url.pathname === "/api/vo/audition") {
       const { src, file } = await body(req);
