@@ -13,7 +13,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, parse, posix, relative, resolve, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
@@ -268,6 +268,25 @@ function imgThumb(name) {
   if (!existsSync(thumb)) spawnSync("sips", ["-s", "format", "jpeg", "-Z", "320", file, "--out", thumb]);
   if (!existsSync(thumb)) throw new Error("No preview for that image.");
   return thumb;
+}
+
+/**
+ * Remove a waiting image: it moves into the Mac's Trash folder, never deleted outright (drag it back
+ * out to undo). Straight into ~/.Trash rather than through Finder, which can stop to ask permission.
+ */
+function imgTrash(name) {
+  const n = basename(String(name ?? ""));
+  if (!imageFiles(IMG_INBOX).includes(n)) throw new Error("That image isn't waiting any more.");
+  if (current && !current.done && current.name === "upscale") throw new Error("Wait for the upscale to finish first.");
+  const { name: stem, ext } = parse(n);
+  let to = join(homedir(), ".Trash", n);
+  for (let k = 2; existsSync(to); k++) to = join(homedir(), ".Trash", `${stem} ${k}${ext}`);
+  try {
+    renameSync(join(IMG_INBOX, n), to);
+  } catch {
+    throw new Error("Couldn't move it to the Trash.");
+  }
+  return { ok: true };
 }
 
 /** Download: asks where to save (the Mac's folder window), then moves the chosen results there. */
@@ -732,6 +751,7 @@ createServer(async (req, res) => {
     }
     if (req.method === "POST" && url.pathname === "/api/img/upload") return send(res, 200, { name: await imgUpload(req, url.searchParams.get("name")) });
     if (req.method === "POST" && url.pathname === "/api/img/save") return send(res, 200, await imgSave((await body(req)).names));
+    if (req.method === "POST" && url.pathname === "/api/img/remove") return send(res, 200, imgTrash((await body(req)).name));
     if (req.method === "POST" && url.pathname === "/api/vo/audition") {
       const { src, file } = await body(req);
       return send(res, 200, await voAudition(src, file));

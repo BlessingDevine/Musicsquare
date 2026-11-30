@@ -214,7 +214,11 @@ form:not(:has(.f)) .actions{border-top:0;padding-top:0}
 /* Upscale images */
 .img-row{display:flex;justify-content:space-between;gap:12px;background:var(--well);border-radius:10px;padding:9px 12px}
 .img-row span{overflow-wrap:anywhere;min-width:0}
-.img-row small{font-family:var(--mono);color:var(--mute);flex:none;text-align:right}
+.img-row small{font-family:var(--mono);color:var(--mute);flex:none;text-align:right;margin-left:auto}
+.img-row{align-items:center}
+.img-x{flex:none;border:0;background:transparent;color:var(--mute);font:inherit;font-size:12px;padding:2px 6px;border-radius:6px;cursor:pointer}
+.img-x:hover{color:var(--red);background:var(--red-soft)}
+.img-x:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
 .img-bar{height:10px;border-radius:99px;background:var(--well);overflow:hidden}
 .img-bar i{display:block;height:100%;width:0;background:var(--lime);border-radius:99px;transition:width .6s}
 .img-results{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
@@ -902,8 +906,9 @@ function imgDraw() {
     const t = o && !past ? imgTiles(o.w) * imgTiles(o.h) * 18 : 0;
     if (o && !past) { total += t; ok++; }
     const right = !o ? "can't read" : past ? `${f.w}×${f.h} → too big, choose 8K` : `${f.w}×${f.h} → ${o.w}×${o.h} · ~${imgClock(t)}`;
-    return `<div class="img-row"><span>${esc(f.name)}</span><small>${right}</small></div>`;
+    return `<div class="img-row"><span>${esc(f.name)}</span><small>${right}</small><button type="button" class="img-x" data-remove="${esc(f.name)}" title="Remove (moves it to the Trash)" aria-label="Remove ${esc(f.name)}">Remove</button></div>`;
   }).join("");
+  for (const b of list.querySelectorAll("[data-remove]")) b.onclick = () => imgRemove(b.dataset.remove);
   if (!go || img.running) return;
   go.disabled = !ok;
   $("img-go-hint").textContent = ok ? `${ok} image${ok > 1 ? "s" : ""}, about ${imgClock(total + 20)} in all.` : img.waiting.length ? "Nothing to upscale at this size." : "Upload images first.";
@@ -913,6 +918,14 @@ async function imgRefresh() {
     img.waiting = (await api("/api/img/files")).files;
     imgDraw();
     imgNote(img.waiting.length ? `${img.waiting.length} image${img.waiting.length > 1 ? "s" : ""} ready to upscale. Drag more onto this box to add them.` : "Upload images, or drag them onto this box.");
+  } catch (e) { imgNote(e.message); }
+}
+async function imgRemove(name) {
+  if (img.running) return imgNote("Wait for the upscale to finish first.");
+  try {
+    await api("/api/img/remove", { method: "POST", body: JSON.stringify({ name }) });
+    await imgRefresh();
+    imgNote(`Removed ${name}. It's in the Trash if you need it back.`);
   } catch (e) { imgNote(e.message); }
 }
 async function imgUpload(files) {
