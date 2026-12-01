@@ -19,19 +19,19 @@ const setP = (o, path, v) => { const ks = path.split("."); const last = ks.pop()
 
 const TYPES = {
   custom: { name: "Custom", note: "No genre bias. Auto goes by the audio alone." },
-  pop: { name: "Pop", presence: 0.4, air: 0.4, note: "Clear voice up front, gentle air, a balanced low end." },
-  hiphop: { name: "Hip-Hop & Trap", tilt: 0.4, boom: 0.7, monoBelow: 130, punch: 0.3, punchBand: "low", fizz: 1.2, note: "808 weight kept, lows mono, hi-hat fizz calmed, a firmer kick." },
+  pop: { name: "Pop", presence: 0.4, air: 0.4, note: "Clear voice, calm top, a balanced low end." },
+  hiphop: { name: "Hip-Hop & Trap", tilt: 0.4, boom: 0.7, monoBelow: 130, punch: 0.3, punchBand: "low", fizz: 1.2, note: "808 weight kept, lows mono, hi-hat fizz calmed." },
   rnb: { name: "R&B & Soul", air: 0.4, warmth: 0.08, band2: true, tail: 0.6, char: "tube", note: "Silky top, sibilance under control, warm Tube, room left around the voice." },
-  afrobeats: { name: "Afrobeats", punch: 0.5, air: 0.2, note: "Bright percussion, a steady groove, snappier drums." },
+  afrobeats: { name: "Afrobeats", punch: 0.5, air: 0.2, note: "Crisp percussion without the harshness; the groove left alone." },
   amapiano: { name: "Amapiano", tilt: 0.5, monoBelow: 100, boom: 0.4, note: "The log drum is the sound: gentle boom cut, deep lows kept." },
-  afrohouse: { name: "Afro House", tilt: 0.3, monoBelow: 100, punch: 0.5, punchBand: "low", level: 0.5, note: "Deep mono low end, a snappier kick, long builds left alone." },
-  reggaeton: { name: "Reggae, Dancehall & Reggaeton", punch: 0.5, monoBelow: 110, boom: 0.7, note: "Tight low end with the bass still big, snappy drums." },
-  edm: { name: "EDM & Dance", monoBelow: 140, width: 0.08, punch: 0.5, punchBand: "low", level: 0.15, note: "Mono low end, a wider top, a harder kick. Drops are never levelled." },
+  afrohouse: { name: "Afro House", tilt: 0.3, monoBelow: 100, punch: 0.5, punchBand: "low", level: 0.5, note: "Deep mono low end; long builds left alone." },
+  reggaeton: { name: "Reggae, Dancehall & Reggaeton", punch: 0.5, monoBelow: 110, boom: 0.7, note: "Tight low end with the bass still big." },
+  edm: { name: "EDM & Dance", monoBelow: 140, width: 0.08, punch: 0.5, punchBand: "low", level: 0.15, note: "Mono low end, calm top. Drops are never levelled." },
   gospel: { name: "Gospel & Worship", presence: 0.3, tail: 0.5, note: "Voice and choir forward; big reverbs mostly kept." },
-  rock: { name: "Rock & Pop-Punk", mud: 1.2, fizz: 1.2, punch: 0.4, punchBand: "snare", note: "Cleaner guitar low mids, calmer cymbals, the snare cracks again." },
-  metal: { name: "Metal & Heavy", mud: 1.4, fizz: 1.3, band2: true, airScale: 0, punch: 0.5, punchBand: "snare", level: 1.2, note: "Strong mud and fizz control, no added air, snare punch, a steady level." },
-  country: { name: "Acoustic, Folk & Country", mud: 1.1, air: 0.3, tail: 0.8, punch: -1, level: 0.5, presence: 0.3, note: "Boxy guitar opened up, an open top, shorter reverb tails, dynamics kept." },
-  ballad: { name: "Ballad & Piano", level: 0.4, punch: -1, presence: 0.3, air: 0.3, note: "Dynamics protected: voice forward, a little air, no punch." },
+  rock: { name: "Rock & Pop-Punk", mud: 1.2, fizz: 1.2, punch: 0.4, punchBand: "snare", note: "Cleaner guitar low mids, calmer cymbals." },
+  metal: { name: "Metal & Heavy", mud: 1.4, fizz: 1.3, band2: true, airScale: 0, punch: 0.5, punchBand: "snare", level: 1.2, note: "Strong mud and fizz control, a steady level." },
+  country: { name: "Acoustic, Folk & Country", mud: 1.1, air: 0.3, tail: 0.8, punch: -1, level: 0.5, presence: 0.3, note: "Boxy guitar opened up, shorter reverb tails, dynamics kept." },
+  ballad: { name: "Ballad & Piano", level: 0.4, punch: -1, presence: 0.3, air: 0.3, note: "Dynamics protected; only a gentle cleanup." },
   lofi: { name: "Lo-fi & Chill", airScale: 0, fizz: 0.5, tone: 0.5, punch: -1, char: "tape", note: "The dull top is the style: only the lows get cleaned, with Tape added." },
   cinematic: { name: "Cinematic & Orchestral", level: 0.15, tail: 0, punch: -1, tone: 0.5, stab: 0, widthKeep: true, note: "Dynamics and the hall protected. Only mud and harsh peaks are touched." },
   jazz: { name: "Jazz, Blues & Vintage", warmth: 0.05, width: -0.05, punch: -1, level: 0.4, tone: 0.6, char: "tube", note: "Warm and natural, a slightly narrow image, Tube." },
@@ -58,6 +58,7 @@ const S = {
   p: defaultParams(), auto: null, makeup: 0,
   meas: null, measuring: false, dirty: false, measId: 0, measTimer: 0, fmt: ls("fmt", "wav24"),
   file: null, vocals: null, vocalDb: null, vocalCheck: 0, sourceAuto: false, live: null, engaged: {},
+  topTrim: TONE_BANDS.map(() => 0), trimPasses: 0,
 };
 if (!TYPES[S.songType]) S.songType = "custom";
 const cssCache = new Map();
@@ -75,7 +76,12 @@ function autoBase(an, source, typeId) {
   p.low.boomCut = clamp(an.boom.excess * 0.5 + Math.max(0, an.boom.low) * 0.4, 0, 4) * (T.boom ?? 1);
   p.low.boomThresh = Math.round(an.boom.p70 * 10) / 10;
   // tone match: broad balance, 80 Hz–5 kHz only (low tighten and air look after the ends)
-  p.tone.gains = TONE_BANDS.map((fc, i) => (fc < 60 || fc > 6000 ? 0 : clamp(-an.tone[i] * 0.5 + (T.tilt ?? 0) * -Math.log2(fc / 1000) * 0.5, -2.5, 2)));
+  // auto only ever cuts above 1.2 kHz: on AI songs the top is where hiss and artifacts live, so brightening is yours (Clarity)
+  p.tone.gains = TONE_BANDS.map((fc, i) => {
+    if (fc < 60 || fc > 6000) return 0;
+    const g = clamp(-an.tone[i] * 0.5 + (T.tilt ?? 0) * -Math.log2(fc / 1000) * 0.5, -2.5, 2);
+    return fc > 1200 ? Math.min(0, g) : g;
+  });
   p.tone.amount = T.tone ?? 1;
   // mud
   p.mud.freq = an.mud.freq; p.mud.q = 1;
@@ -83,12 +89,12 @@ function autoBase(an, source, typeId) {
   p.mud.thresh = Math.round(an.mud.p50 * 10) / 10;
   // vocal focus
   p.vocal.freq = an.presence.freq;
-  p.vocal.presence = clamp(an.presence.deficit * 0.4, 0, 2) + (T.presence ?? 0);
+  p.vocal.presence = 0; // Clarity above 50 % adds it
   p.vocal.tail = an.tail > 1 ? clamp(an.tail * 0.5, 0, 3) * (T.tail ?? 1) : 0;
   // de-fizz
   p.fizz.freq = an.fizz.freq;
-  p.fizz.thresh = Math.round((an.fizz.p80 + 1) * 10) / 10;
-  p.fizz.max = clamp(an.fizz.spike * 0.6, 1, 6);
+  p.fizz.thresh = Math.round((an.fizz.p50 * 0.4 + an.fizz.p80 * 0.6) * 10) / 10; // between typical and loud: catches more of the fizz
+  p.fizz.max = clamp(an.fizz.spike * 0.7, 2, 6);
   if (an.fizz2) {
     p.fizz.freq2 = an.fizz2.freq;
     p.fizz.thresh2 = Math.round((an.fizz2.p80 + 1.5) * 10) / 10;
@@ -96,13 +102,11 @@ function autoBase(an, source, typeId) {
     p.fizz.band2 = an.fizz2.spike > 6 || an.harsh > 1.5;
   }
   // air: open a dark top, less if it's fizzy
-  p.air.air = clamp(an.air.deficit * 0.35, 0, 2.5) * (an.fizz.spike > 8 ? 0.5 : 1) + (T.air ?? 0);
-  // punch: flattened drums get some attack back
-  p.punch.attack = Math.max(0, clamp(an.crest < 11 ? (11 - an.crest) * 0.6 : 0, 0, 3) + (T.punch ?? 0));
-  // warmth
-  p.warmth.drive = 0.15 + (T.warmth ?? 0);
-  // stereo
-  p.stereo.width = (an.hiSide < -16 ? 1.12 : an.hiSide > -6 ? 0.95 : 1) + (T.width ?? 0);
+  p.air.air = 0; // Clarity above 50 % adds air; auto never lifts the hiss
+  p.punch.attack = 0; // Punch above 50 % adds attack
+  p.warmth.drive = 0.12 + (T.warmth ?? 0); // low-band only (dsp.js), so it warms without grit
+  // stereo: auto only narrows a very wide top; Width above 50 % widens
+  p.stereo.width = (an.hiSide > -6 ? 0.95 : 1) + Math.min(0, T.width ?? 0);
   p.stereo.stabilize = an.jitter > 4 ? clamp((an.jitter - 4) * 0.5, 0, 2) : 0;
   // leveler
   p.level.target = Math.round(an.lufs * 10) / 10;
@@ -111,14 +115,14 @@ function autoBase(an, source, typeId) {
 
   // what the source is changes what makes sense
   if (source === "vocals") { p.low.hp = 80; p.low.monoBelow = 150; p.low.mono = 1; p.low.boomCut = 0; p.punch.attack = 0; p.stereo.width = 1; p.stereo.stabilize = 0; p.tone.amount *= 0.5; }
-  if (source === "beat") { p.vocal.on = false; p.fizz.band2 = false; p.punch.attack = Math.min(4, p.punch.attack + 1); }
+  if (source === "beat") { p.vocal.on = false; p.fizz.band2 = false; }
   if (source === "bass") { p.low.hp = 25; p.low.monoBelow = 150; p.low.mono = 1; p.fizz.on = false; p.air.air = 0; p.vocal.on = false; p.stereo.width = 1; p.stereo.stabilize = 0; }
   if (source === "inst") { p.vocal.on = false; p.fizz.band2 = false; } // no voice: nothing to bring forward, no sibilance band
 
   // song type extras
   if (T.fizz) { p.fizz.max = clamp(p.fizz.max * T.fizz, 0, 10); p.fizz.max2 = clamp(p.fizz.max2 * T.fizz, 0, 10); }
   if (T.band2 && an.fizz2 && (source === "full" || source === "vocals")) p.fizz.band2 = true;
-  if (T.airScale !== undefined) p.air.air = p.air.air * T.airScale + (T.air ?? 0) * T.airScale;
+  if (T.airScale !== undefined) p.air.airScale = T.airScale; // genres where added air never suits (Metal, Lo-fi)
   if (T.stab !== undefined) p.stereo.stabilize *= T.stab;
   if (T.widthKeep) p.stereo.width = Math.max(1, p.stereo.width);
   if (T.punchBand) p.punch.band = T.punchBand;
@@ -134,14 +138,21 @@ function resolve() {
   p.low.boomCut *= ck; p.low.mono = clamp(p.low.mono * Math.min(1.25, Math.sqrt(ck)), 0, 1);
   p.mud.depth *= ck; p.fizz.max *= ck; p.fizz.max2 *= ck;
   p.tone.amount = clamp(p.tone.amount * k, 0, 1.5);
-  p.vocal.presence *= cl; p.vocal.tail *= cl; p.air.air *= cl;
-  p.punch.attack *= pu;
+  p.vocal.tail *= cl;
+  // Clarity above 50 %: presence (if there's a voice) and air; Punch above 50 %: attack. Nothing of these by default.
+  const up = (m) => Math.max(0, (S.macros[m] - 50) / 50);
+  if (p.vocal.on) p.vocal.presence += up("clarity") * 1.5;
+  p.air.air += up("clarity") * 2 * (p.air.airScale ?? 1);
+  p.punch.attack += up("punch") * 3;
+  void pu;
   p.stereo.width = clamp(1 + (p.stereo.width - 1) * k + ((S.macros.width - 50) / 50) * 0.2, 0, 2);
   p.stereo.stabilize *= k * M("width");
   p.warmth.drive = clamp(p.warmth.drive * M("warmth"), 0, 1);
   p.level.amount = clamp(p.level.amount * Math.min(k, 1.43), 0, 1);
   p.warmth.character = S.character;
   for (const [path, v] of Object.entries(S.over)) setP(p, path, v);
+  // keep the top steady: cuts found by measuring (see topDelta), independent of the tone amount
+  if (p.tone.on && p.tone.amount > 0.05) p.tone.gains = p.tone.gains.map((g, i) => g + S.topTrim[i] / p.tone.amount);
   p.out.makeup = S.makeup;
   p.listen = S.listen;
   return p;
@@ -298,13 +309,16 @@ function notes(p, an) {
     if (p.fizz.band2) add("--c-fizz", `Sibilance around ${hz(p.fizz.freq2)}. Band 2 up to ${p.fizz.max2.toFixed(1)} dB.`);
   }
   if (p.vocal.on && p.vocal.tail > 0.1) add("--c-vocal", `Wide reverb tails between phrases. Tail tamer up to ${p.vocal.tail.toFixed(1)} dB.`);
-  if (p.vocal.on && p.vocal.presence > 0.1) add("--c-vocal", `Voice sits back. Presence ${sdb(p.vocal.presence)} at ${hz(p.vocal.freq)}.`);
+  if (p.vocal.on && p.vocal.presence > 0.1) add("--c-vocal", `Presence ${sdb(p.vocal.presence)} at ${hz(p.vocal.freq)} (Clarity).`);
   if (p.mud.on && p.mud.depth > 0.1) add("--c-mud", `Boxy low mids around ${hz(p.mud.freq)}. Mud cut up to ${p.mud.depth.toFixed(1)} dB${p.mud.dynamic ? ", only when it builds up" : ""}.`);
   if (p.low.on && p.low.boomCut > 0.1) add("--c-low", `Boom at ${hz(p.low.boomFreq)}. Cut up to ${p.low.boomCut.toFixed(1)} dB when it swells.`);
   if (p.low.on && p.low.mono > 0) add("--c-low", `${an.lowSide > -12 ? "Wide, wandering lows" : "Lows"}: ${Math.round(p.low.mono * 100)} % mono below ${p.low.monoBelow} Hz, sub high-pass at ${p.low.hp} Hz.`);
   if (p.tone.on && p.tone.amount > 0) add("--c-tone", `Balance matched to a neutral curve: ${toneText(p)}.`);
-  if (p.air.on && p.air.air > 0.1) add("--c-air", `Top end is ${an.air.deficit > 4 ? "dark" : "a little closed"}. Air ${sdb(p.air.air)} above ${hz(p.air.freq)}, easing off when de-fizz works.`);
-  if (p.punch.on && p.punch.attack > 0.1) add("--c-punch", `Drums are flattened (crest ${an.crest.toFixed(1)} dB). Attack ${sdb(p.punch.attack)} on hits.`);
+  if (p.air.on && p.air.air > 0.1) add("--c-air", `Air ${sdb(p.air.air)} above ${hz(p.air.freq)} (Clarity), easing off when de-fizz works.`);
+  if (p.punch.on && p.punch.attack > 0.1) add("--c-punch", `Attack ${sdb(p.punch.attack)} on hits (Punch).`);
+  const trim = S.topTrim.filter((t) => t < -0.1);
+  if (p.tone.on && trim.length) add("--c-tone", `${S.macros.cleanup > 50 ? "Top calmed (Clean up) and kept from brightening" : "Top kept steady: cleaning the lows made it brighter, so it's trimmed back"} (${TONE_BANDS.map((f, i) => [f, S.topTrim[i]]).filter(([, t]) => t < -0.1).map(([f, t]) => `${sdb(t)} at ${hz(f)}`).join(", ")}).`);
+  if (p.tone.on && p.tone.amount > 0) add("--mute", "Nothing above 1.2 kHz is boosted automatically: the top only gets cleaned. Raise Clarity for more air and presence.");
   if (p.stereo.on && Math.abs(p.stereo.width - 1) > 0.02) add("--c-stereo", `Stereo width ${Math.round(p.stereo.width * 100)} % above ${hz(p.stereo.from)}.`);
   if (p.stereo.on && p.stereo.stabilize > 0.1) add("--c-stereo", `Stereo jumps around up top. Steadied up to ${p.stereo.stabilize.toFixed(1)} dB.`);
   if (an.tp > -1) add("--c-out", `Original peaks at ${an.tp > 0 ? "+" : ""}${an.tp.toFixed(1)} dBTP. The ceiling holds the result at ${p.out.ceiling.toFixed(1)} dBTP.`);
@@ -395,6 +409,18 @@ function paintLive() {
     const vm = card.querySelector(".vmeter i"); if (vm) vm.style.height = `${Math.round(frac * 100)}%`;
     const bar = card.querySelector(".bar i");
     if (bar && live && id in live) bar.style.width = `${Math.round(frac * 100)}%`;
+  });
+}
+
+const TRIM_BANDS = [6, 7, 8, 9]; // tone bands 2.5, 5, 10 kHz and the 16 kHz shelf
+/** How much louder each top band came out than the original, at equal loudness (dB; + = brighter). */
+function topDelta(r) {
+  const fs = S.an.spec.f, shift = S.an.lufs - r.out.lufs;
+  return TONE_BANDS.map((fc, i) => {
+    if (!TRIM_BANDS.includes(i)) return 0;
+    const lo = i === 9 ? 12000 : fc * 2 ** -0.5, hi = i === 9 ? 16000 : fc * 2 ** 0.5;
+    let s = 0, k = 0; fs.forEach((f, j) => { if (f >= lo && f <= hi) { s += r.out.mid[j] + shift - S.an.spec.mid[j]; k++; } });
+    return k ? s / k : 0;
   });
 }
 
@@ -523,6 +549,7 @@ function drawWave() {
 let rafPost = 0;
 function changed(remeasure = true) {
   if (!S.an) { paintAll(); return; }
+  if (remeasure) S.trimPasses = 0;
   S.p = resolve();
   if (!rafPost) rafPost = requestAnimationFrame(() => { rafPost = 0; S.node?.port.postMessage({ type: "params", p: S.p }); });
   paintAll();
@@ -558,7 +585,15 @@ async function measure() {
   const id = ++S.measId, p = structuredClone(S.p); p.listen = null;
   try {
     const r = await ask(id, { type: "measure", id, p });
-    S.meas = r; S.makeup = r.next; S.p = resolve(); S.node?.port.postMessage({ type: "params", p: S.p }); postAB();
+    S.meas = r; S.makeup = r.next;
+    // cleaning the lows then matching loudness lifts the top; trim it back (cuts only, up to 4 dB, two passes per change)
+    // target: level with the original; Clean up above 50 % sets 2.5–5 kHz up to 1 dB under it
+    const calm = Math.max(0, (S.macros.cleanup - 50) / 50), d = topDelta(r).map((x, i) => x + (i === 6 || i === 7 ? calm : 0));
+    if (S.p.tone.on && S.trimPasses < 2 && d.some((x, i) => x > 0.2 || (x < -0.2 && S.topTrim[i] < 0))) {
+      S.topTrim = S.topTrim.map((t, i) => clamp(t - d[i], -4, 0)); // follows both ways, never above 0 (cuts only)
+      S.trimPasses++; S.dirty = true;
+    }
+    S.p = resolve(); S.node?.port.postMessage({ type: "params", p: S.p }); postAB();
   } catch (e) { toast(`Couldn't measure: ${esc(e.message)}`, true); }
   S.measuring = false;
   paintAll();
@@ -632,7 +667,7 @@ async function openFile(file) {
     S.buf = buf; S.offset = 0; S.name = file.name; S.peaks = peaks.map((v) => v / mx);
     S.an = res.an; S.file = file;
     if (S.sourceAuto) { S.source = ls("source", "full"); S.sourceAuto = false; } // back to your own choice after an automatic Instrumental
-    S.vocals = null; S.vocalDb = null;
+    S.vocals = null; S.vocalDb = null; S.topTrim = TONE_BANDS.map(() => 0); S.trimPasses = 0;
     S.over = {}; S.listen = null; S.makeup = 0; S.meas = null; S.ab = 1;
     MACROS.forEach(([k]) => (S.macros[k] = 50));
     S.auto = autoBase(S.an, S.source, S.songType);

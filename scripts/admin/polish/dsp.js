@@ -111,7 +111,7 @@ export class Chain {
       fizzDet: B(), fizz: [B(), B()], fizz2Det: B(), fizz2: [B(), B()],
       airHp: [B(), B()], sparkHp: [B(), B()], sparkOut: [B(), B()],
       punch: [B(), B()], punchDet: B(),
-      warmLo: [B(), B()], warmHi: [B(), B()], tapeLp: [B(), B()],
+      warmLo: [B(), B()], warmHi: [B(), B()], tapeLp: [B(), B()], satLp: [B(), B()], satOut: [B(), B()],
       sideLp: B(), midHp: B(),
       kShelf: [B(), B()], kHp: [B(), B()],
     };
@@ -162,10 +162,14 @@ export class Chain {
     f.sparkOut.forEach((b) => b.set("hp", p.air.freq, 0.707, 0, sr));
     const pb = PUNCH_BAND[p.punch.band];
     f.punch.forEach((b) => (pb ? b.set(pb[0], pb[1], pb[2], 0, sr) : b.set("none", 1000, 1, 0, sr)));
-    if (pb) f.punchDet.set(pb[0], pb[1], pb[2], 0, sr); else f.punchDet.set("none", 1000, 1, 0, sr);
+    // detector: the band's own content, or (Full) the 1–2 kHz attack range, so bass doesn't make the gain wobble
+    if (pb) f.punchDet.set(pb[0], pb[1], pb[2], 0, sr); else f.punchDet.set("bp", 1500, 0.5, 0, sr);
     f.warmLo.forEach((b) => b.set("lowshelf", 250, 0.707, -p.warmth.tone / 2, sr));
     f.warmHi.forEach((b) => b.set("highshelf", 2500, 0.707, p.warmth.tone / 2, sr));
-    f.tapeLp.forEach((b) => b.set("lp", 15000, 0.6, 0, sr));
+    f.tapeLp.forEach((b) => b.set("lp", 3000, 0.6, 0, sr));
+    // warmth only saturates below ~1.5 kHz and its harmonics are kept under 4 kHz: no grit or fizz up top
+    f.satLp.forEach((b) => b.set("lp", 1500, 0.707, 0, sr));
+    f.satOut.forEach((b) => b.set("lp", 4000, 0.707, 0, sr));
     f.sideLp.set("lp", p.stereo.from, 0.707, 0, sr); f.midHp.set("hp", p.stereo.from, 0.707, 0, sr);
     f.kShelf.forEach((b) => b.set("highshelf", 1681, 0.707, 4, sr)); f.kHp.forEach((b) => b.set("hp", 38, 0.5, 0, sr));
     const e = this.e;
@@ -296,7 +300,7 @@ export class Chain {
 
       // --- punch: transient shaper (attack / sustain) on the chosen band
       if (p.punch.on && (p.punch.attack !== 0 || p.punch.sustain !== 0)) {
-        const full = !PUNCH_BAND[p.punch.band], m = (l + r) * 0.5, d = full ? m : f.punchDet.run(m);
+        const full = !PUNCH_BAND[p.punch.band], m = (l + r) * 0.5, d = f.punchDet.run(m);
         const diff = DB(e.pFast.run(d)) - DB(e.pSlow.run(d));
         const gDb = s.punch.run(diff > 0 ? p.punch.attack * Math.min(1, diff / 6) : p.punch.sustain * Math.min(1, -diff / 6));
         const g = LIN(gDb) - 1;
@@ -307,9 +311,10 @@ export class Chain {
       // --- warmth: saturation by character, then a tilt
       if (p.warmth.on) {
         if (this.satEff > 0) {
-          let wl = this.sat(l), wr = this.sat(r);
-          if (p.warmth.character === "tape") { wl = f.tapeLp[0].run(wl); wr = f.tapeLp[1].run(wr); }
-          l += this.satEff * (wl - l); r += this.satEff * (wr - r);
+          const ll = f.satLp[0].run(l), lr = f.satLp[1].run(r); // the low part only
+          let dl = this.sat(ll) - ll, dr = this.sat(lr) - lr;   // what saturation adds
+          if (p.warmth.character === "tape") { dl = f.tapeLp[0].run(dl); dr = f.tapeLp[1].run(dr); }
+          l += this.satEff * f.satOut[0].run(dl); r += this.satEff * f.satOut[1].run(dr);
         }
         if (p.warmth.tone !== 0) { l = f.warmHi[0].run(f.warmLo[0].run(l)); r = f.warmHi[1].run(f.warmLo[1].run(r)); }
       }
