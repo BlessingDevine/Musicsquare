@@ -59,8 +59,8 @@ svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-widt
 /* --- icon rail --- */
 .rail{border-radius:22px;display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 0}
 .rail .logo{width:38px;height:38px;border-radius:11px;background:var(--ink);color:var(--solid);display:grid;place-items:center;font-weight:600;margin-bottom:10px;box-shadow:0 8px 16px -8px rgb(0 0 0 / .6)}
-.rail button{width:40px;height:40px;border:0;border-radius:12px;background:none;color:var(--mute);display:grid;place-items:center;cursor:pointer;position:relative}
-.rail button:hover{color:var(--ink);background:var(--well)}
+.rail button,.rail a.rail-link{width:40px;height:40px;border:0;border-radius:12px;background:none;color:var(--mute);display:grid;place-items:center;cursor:pointer;position:relative}
+.rail button:hover,.rail a.rail-link:hover{color:var(--ink);background:var(--well)}
 .rail button[aria-current="true"]{background:var(--glass-2);color:var(--ink);box-shadow:var(--raise-sm)}
 .rail button .dot{position:absolute;top:8px;right:8px;width:6px;height:6px;border-radius:50%;background:var(--lime);box-shadow:0 0 0 2px var(--solid)}
 .rail .meter{margin-top:auto;display:grid;gap:3px;padding:10px 0}
@@ -316,6 +316,7 @@ pre.out.empty{color:var(--faint)}
     <button type="button" data-view="job:friday" aria-label="Waiting for Friday" title="Waiting for Friday" id="rail-friday"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg></button>
     <button type="button" data-view="job:drumroll" aria-label="Drumroll" title="Drumroll"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/><path d="m4 7 8 6 8-6"/></svg></button>
     <button type="button" data-view="social" aria-label="Social" title="Social"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r=".6"/></svg></button>
+    <a href="/polish" class="rail-link" aria-label="Polish a song" title="Polish a song"><svg class="i" viewBox="0 0 24 24"><path d="M4 18V6M9 18V9M14 18v-5M19 18V4"/><circle cx="19" cy="20.5" r=".6"/></svg></a>
     <button type="button" data-view="history" aria-label="Run history" title="Run history"><svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg></button>
     <div class="meter" aria-hidden="true" id="rail-meter"></div>
     <span class="vert" aria-hidden="true">Squaredrum · console</span>
@@ -331,6 +332,7 @@ pre.out.empty{color:var(--faint)}
         <button class="item" type="button" data-view="needs"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>Needs you<span class="badge" id="needs-n" hidden>0</span></button>
         <button class="item" type="button" data-view="social"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r=".6"/></svg>Social<span class="n" id="soc-n"></span></button>
         <button class="item" type="button" data-view="history"><svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>Run history<span class="n" id="hist-n"></span></button>
+        <a class="item" href="/polish" style="text-decoration:none"><svg class="i" viewBox="0 0 24 24"><path d="M4 18V6M9 18V9M14 18v-5M19 18V4"/><circle cx="19" cy="20.5" r=".6"/></svg>Polish a song</a>
       </div>
       <div class="sec">
         <div class="cap">Live</div>

@@ -11,7 +11,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, openSync, readdirSync, readSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join, parse, posix, relative, resolve, sep } from "node:path";
@@ -239,6 +239,44 @@ function voAudition(src, file) {
       code === 0 ? done({ ok: true }) : failed(new Error(strip(out).trim().split("\n").slice(-3).join(" ") || "The audition failed."));
     });
   });
+}
+
+// --- Polish: song cleanup desk at /polish. The page does all the audio work in the browser; the server only
+// serves it and saves the export where you choose (MP3 is made from the WAV with ffmpeg). ---
+
+const POLISH_DIR = join(HERE, "polish");
+const POLISH_FILES = new Set(["app.js", "dsp.js", "worker.js", "worklet.js"]);
+const polishSaved = new Set(); // files Export wrote, so "Show in Finder" may reveal them
+let polishLastSave = null;
+
+/** Export: the page posts a WAV; asks where to save it, then writes WAV or MP3 under a safe, unused name. */
+async function polishSave(req, rawName, fmt) {
+  if (fmt !== "wav" && fmt !== "mp3") throw new Error("Unknown format.");
+  const stem = basename(String(rawName ?? "")).replace(/[\u0000-\u001f/\\:]/g, "").replace(/^\.+/, "").slice(0, 150) || "polished";
+  if (Number(req.headers["content-length"] ?? 0) > 2 * 1024 ** 3) throw new Error("That export is over 2 GB.");
+  const tmp = join(tmpdir(), `polish-${randomBytes(6).toString("hex")}.wav`);
+  try {
+    await pipeline(req, createWriteStream(tmp, { flags: "wx" }));
+    const fd = openSync(tmp, "r"), hb = Buffer.alloc(12);
+    readSync(fd, hb, 0, 12, 0); closeSync(fd);
+    const head = hb.toString("latin1");
+    if (!head.startsWith("RIFF") || head.slice(8, 12) !== "WAVE") throw new Error("That isn't a WAV file.");
+    const folder = await pickFolder("Save the polished song in…", polishLastSave && existsSync(polishLastSave) ? polishLastSave : null);
+    if (!folder) return { folder: null };
+    let to = join(folder, `${stem}.${fmt}`);
+    for (let n = 2; existsSync(to); n++) to = join(folder, `${stem} ${n}.${fmt}`);
+    if (fmt === "mp3") {
+      const r = spawnSync("ffmpeg", ["-v", "error", "-n", "-i", tmp, "-codec:a", "libmp3lame", "-b:a", "320k", "-id3v2_version", "3", to], { encoding: "utf8" });
+      if (r.status !== 0) throw new Error(`MP3 encoding failed: ${(r.stderr || "").trim().slice(0, 200)}`);
+    } else {
+      try { renameSync(tmp, to); } catch { copyFileSync(tmp, to); }
+    }
+    polishSaved.add(to);
+    polishLastSave = folder;
+    return { folder, saved: basename(to), path: to };
+  } finally {
+    rmSync(tmp, { force: true });
+  }
 }
 
 // --- upscale images: Upload → To upscale, Upscale → Upscaled, Download → a folder you choose ---
@@ -707,7 +745,18 @@ createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host}`);
     if (req.method === "GET" && url.pathname === "/") return send(res, 200, PAGE.replace("__TOKEN__", TOKEN), "text/html; charset=utf-8");
     if (url.pathname === "/health") return send(res, 200, { ok: true });
+    if (req.method === "GET" && url.pathname === "/polish") return send(res, 200, readFileSync(join(POLISH_DIR, "index.html"), "utf8").replace("__TOKEN__", TOKEN), "text/html; charset=utf-8");
+    if (req.method === "GET" && url.pathname.startsWith("/polish/") && POLISH_FILES.has(url.pathname.slice(8))) {
+      return send(res, 200, readFileSync(join(POLISH_DIR, url.pathname.slice(8)), "utf8"), "text/javascript; charset=utf-8");
+    }
     if (req.headers["x-admin-token"] !== TOKEN) return send(res, 403, { error: "Reload the page." });
+    if (req.method === "POST" && url.pathname === "/api/polish/save") return send(res, 200, await polishSave(req, url.searchParams.get("name"), url.searchParams.get("fmt")));
+    if (req.method === "POST" && url.pathname === "/api/polish/reveal") {
+      const p = String((await body(req)).path ?? "");
+      if (!polishSaved.has(p) || !existsSync(p)) return send(res, 404, { error: "That file isn't there any more." });
+      spawn("open", ["-R", p]);
+      return send(res, 200, { ok: true });
+    }
 
     if (req.method === "GET" && url.pathname === "/api/meta") return send(res, 200, await meta());
     if (req.method === "GET" && url.pathname === "/api/overview") return send(res, 200, await overview());

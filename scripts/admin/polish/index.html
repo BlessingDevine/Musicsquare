@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Polish · Squaredrum</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+/* Squaredrum Polish: a studio cleanup desk for finished AI songs. Graphite panels, one lime accent for the
+   things you act on, a colour per module (the same colour on its card, knobs, spectrum zone and notes),
+   mono small caps for every label and reading. Simple shows what it did; Pro opens every control. */
+:root{
+  --bg:#0c0d0f; --panel:#141619; --panel-2:#1a1c20; --well:#0f1013; --line:rgb(255 255 255 / .07); --line-2:rgb(255 255 255 / .12);
+  --ink:#eceef0; --ink-2:#c4c8cd; --mute:#8c9198; --faint:#6b7077;
+  --lime:#c9ec3f; --lime-ink:#1a2200; --lime-soft:rgb(201 236 63 / .14);
+  --c-low:#3fcf9a; --c-tone:#6fe3c1; --c-mud:#9b7bff; --c-vocal:#ff79b0; --c-fizz:#ff5d4d; --c-air:#6cb8ff;
+  --c-punch:#ff9a3d; --c-warmth:#f2b33d; --c-stereo:#3fd0e0; --c-level:#7b8cff; --c-out:#e6e8eb;
+  --sans:"Geist",-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
+  --mono:"Geist Mono",ui-monospace,Menlo,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+.cap{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint)}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.desk{max-width:1640px;margin:0 auto;padding:14px;display:grid;gap:10px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px}
+
+/* top bar */
+.top{display:flex;align-items:center;gap:12px;padding:10px 12px}
+.brand{display:flex;align-items:center;gap:10px;padding-right:14px;border-right:1px solid var(--line)}
+.brand .mark{width:30px;height:30px;border-radius:9px;background:var(--lime);display:grid;place-items:center}
+.brand .mark i{width:12px;height:12px;border:2.5px solid var(--lime-ink);border-radius:3px;transform:rotate(45deg)}
+.brand b{font-family:var(--mono);font-weight:500;letter-spacing:.32em;font-size:17px}
+.brand small{display:block;font-family:var(--mono);font-size:9.5px;letter-spacing:.2em;color:var(--faint);text-transform:uppercase}
+.file{min-width:0;flex:1;display:flex;align-items:center;gap:10px}
+.file .t{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.file .m{font-family:var(--mono);font-size:11.5px;color:var(--mute)}
+.btn{display:inline-flex;align-items:center;gap:7px;height:34px;padding:0 13px;border-radius:9px;border:1px solid var(--line-2);background:var(--panel-2);font-size:13.5px;text-decoration:none;white-space:nowrap}
+.btn:hover{border-color:rgb(255 255 255 / .22)}
+.btn.go{background:var(--lime);color:var(--lime-ink);border-color:transparent;font-weight:600}
+.btn.go:hover{filter:brightness(1.06)}
+.btn[disabled]{opacity:.45;cursor:default}
+.btn svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.seg{display:inline-flex;padding:3px;border-radius:10px;background:var(--well);border:1px solid var(--line);gap:2px}
+.seg button{border:0;background:none;height:28px;padding:0 11px;border-radius:7px;color:var(--mute);font-size:13px;white-space:nowrap}
+.seg button[aria-pressed=true]{background:var(--panel-2);color:var(--ink);box-shadow:0 0 0 1px var(--line-2) inset}
+.seg.lime button[aria-pressed=true]{background:var(--lime);color:var(--lime-ink);box-shadow:none;font-weight:600}
+.seg.caps button{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase}
+
+/* transport */
+.transport{display:grid;grid-template-columns:auto auto auto minmax(0,1fr) auto auto;align-items:center;gap:12px;padding:10px 12px}
+.ab button{min-width:104px;height:34px}
+.ab small{font-family:var(--mono);font-size:10px;letter-spacing:0;margin-left:6px;opacity:.75;text-transform:none}
+.fair{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 12px 0 8px;border-radius:9px;border:1px solid var(--line-2);background:var(--panel-2);font-size:13px}
+.sw{width:28px;height:16px;border-radius:9px;background:#2a2d32;position:relative;transition:background .15s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#9aa0a7;transition:transform .15s,background .15s}
+[aria-pressed=true] > .sw{background:var(--lime-soft)}
+[aria-pressed=true] > .sw::after{transform:translateX(12px);background:var(--lime)}
+.play{width:46px;height:46px;border-radius:50%;border:0;background:var(--lime);color:var(--lime-ink);display:grid;place-items:center}
+.play[disabled]{opacity:.4;cursor:default}
+.play svg{width:18px;height:18px;fill:currentColor}
+.wave{height:56px;position:relative;cursor:pointer;border-radius:8px;overflow:hidden;background:var(--well)}
+.wave canvas{position:absolute;inset:0;width:100%;height:100%}
+.time{font-family:var(--mono);font-size:12.5px;color:var(--mute);white-space:nowrap}
+
+/* setup row */
+.setup{display:flex;align-items:center;gap:18px;padding:9px 12px;flex-wrap:wrap}
+.setup .grp{display:flex;align-items:center;gap:10px}
+.setup select{height:34px;border-radius:9px;border:1px solid var(--line-2);background-color:var(--panel-2);padding:0 30px 0 11px;min-width:190px;appearance:none;
+  background-image:linear-gradient(45deg,transparent 50%,var(--mute) 50%),linear-gradient(135deg,var(--mute) 50%,transparent 50%);background-position:calc(100% - 15px) 15px,calc(100% - 10px) 15px;background-size:5px 5px;background-repeat:no-repeat}
+.setup .sp{flex:1}
+
+/* main row */
+.main{display:grid;grid-template-columns:300px minmax(0,1fr) 290px;gap:10px;min-height:420px}
+.fixcol{padding:16px;display:flex;flex-direction:column;gap:12px;min-height:0}
+.dial{align-self:center;position:relative;width:160px;height:160px;touch-action:none;cursor:ns-resize;flex:none}
+.dial svg{width:100%;height:100%}
+.dial .v{position:absolute;inset:0;display:grid;place-items:center;text-align:center;pointer-events:none}
+.dial .v b{font-family:var(--mono);font-weight:400;font-size:42px;letter-spacing:-.02em;line-height:1}
+.dial .v b small{font-size:17px;color:var(--mute);margin-left:2px}
+.dial .v .cap{display:block;margin-bottom:6px}
+.strength{align-self:center}
+.autoline{font-size:12.5px;color:var(--mute);text-align:center}
+.autoline em{font-style:normal;color:var(--lime)}
+.notes{background:var(--well);border:1px solid var(--line);border-radius:11px;padding:12px 14px;overflow:auto;flex:1 1 0;min-height:120px}
+.notes ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}
+.notes li{display:grid;grid-template-columns:10px 1fr;gap:8px;font-size:13px;color:var(--ink-2)}
+.notes li::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--c,var(--mute));margin-top:6px}
+
+.specpanel{padding:14px 16px 12px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.spechead{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.legend{display:flex;gap:14px;margin-left:auto;font-size:12px;color:var(--mute);align-items:center;flex-wrap:wrap}
+.legend i{display:inline-block;width:14px;height:0;border-top:2px solid;vertical-align:middle;margin-right:6px}
+.spec{position:relative;flex:1;min-height:250px}
+.spec canvas{position:absolute;inset:0;width:100%;height:100%}
+.readout{display:flex;gap:6px 16px;flex-wrap:wrap;font-family:var(--mono);font-size:12px;color:var(--mute);align-items:center;min-height:26px}
+.readout b{color:var(--ink);font-weight:500}
+.readout .chip{border:1px solid var(--line-2);border-radius:7px;padding:3px 8px;letter-spacing:.12em;font-size:11px}
+.readout .busy{color:var(--lime)}
+
+.macros{padding:16px;display:flex;flex-direction:column;gap:14px}
+.macro{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:baseline}
+.macro b{font-family:var(--mono);font-weight:500;letter-spacing:.12em;font-size:12.5px}
+.macro .pc{font-family:var(--mono);font-size:12.5px;color:var(--lime)}
+.macro small{grid-column:1/-1;color:var(--faint);font-size:12px}
+.macro input{grid-column:1/-1;width:100%;margin:6px 0 0;accent-color:var(--lime)}
+.link{background:none;border:0;padding:0;color:var(--mute);text-decoration:underline;text-underline-offset:3px;font-size:12.5px;align-self:flex-start}
+.link:hover{color:var(--ink)}
+
+/* modules */
+.mods{display:grid;gap:10px}
+.mods.simple{grid-template-columns:repeat(6,minmax(0,1fr))}
+@media (max-width:1100px){.mods.simple{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.mods.pro{grid-template-columns:repeat(auto-fill,minmax(262px,1fr))}
+.mod{position:relative;padding:12px 13px 13px;border-top:2px solid var(--c)}
+.mod.off .body{opacity:.45}
+.mod h3{margin:0;display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:11.5px;font-weight:500;letter-spacing:.16em;text-transform:uppercase;color:var(--c)}
+.mod h3 .sp{flex:1}
+.tog{width:30px;height:18px;border-radius:10px;border:0;padding:0;background:#2a2d32;position:relative;flex:none}
+.tog::after{content:"";position:absolute;top:3px;left:3px;width:12px;height:12px;border-radius:50%;background:#9aa0a7;transition:transform .15s}
+.tog[aria-checked=true]{background:color-mix(in srgb,var(--c) 30%,transparent)}
+.tog[aria-checked=true]::after{transform:translateX(12px);background:var(--c)}
+.listen{height:20px;padding:0 7px;border-radius:6px;border:1px solid var(--line-2);background:none;font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--mute)}
+.listen[aria-pressed=true]{background:var(--c);color:#111;border-color:transparent}
+.sum{margin-top:10px;font-size:13.5px;min-height:40px;color:var(--ink)}
+.sub2{font-size:12px;color:var(--faint);margin-top:4px;min-height:17px}
+.bar{height:3px;border-radius:2px;background:var(--line);margin-top:10px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--c);width:0;transition:width .4s}
+.knobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(60px,1fr));gap:10px 6px;margin-top:12px}
+.knob{display:flex;flex-direction:column;align-items:center;gap:1px;user-select:none;-webkit-user-select:none;touch-action:none;outline:none}
+.knob svg{width:44px;height:44px;cursor:ns-resize}
+.knob:focus-visible svg{outline:2px solid var(--lime);outline-offset:1px;border-radius:50%}
+.knob .lb{font-size:11.5px;color:var(--mute);text-align:center;line-height:1.2;margin-top:2px}
+.knob .vl{font-family:var(--mono);font-size:11.5px;color:var(--ink);white-space:nowrap}
+.knob.set .vl{color:var(--c)}
+.knob.dim{opacity:.35;pointer-events:none}
+.opts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center}
+.opts .seg button{height:24px;font-size:12px;padding:0 9px}
+.opts .note{font-family:var(--mono);font-size:11px;color:var(--faint)}
+.mini{width:100%;height:84px;margin-top:8px;display:block}
+
+/* drop / busy overlay */
+.drop{position:fixed;inset:0;display:grid;place-items:center;background:rgb(12 13 15 / .88);z-index:5}
+.drop[hidden]{display:none}
+.drop .box{width:min(560px,92vw);border:1.5px dashed var(--line-2);border-radius:18px;padding:40px 34px;text-align:center;background:var(--panel)}
+.drop h2{margin:0 0 8px;font-size:24px;font-weight:500}
+.drop p{margin:0 auto 20px;color:var(--mute);max-width:440px}
+.drop.over .box{border-color:var(--lime)}
+.drop .fine{margin-top:14px;font-size:12px;color:var(--faint)}
+.drop .x{margin-top:14px}
+.progress{height:4px;border-radius:2px;background:var(--line);overflow:hidden;margin:18px auto 0;width:70%}
+.progress[hidden]{display:none}
+.progress i{display:block;height:100%;background:var(--lime);width:0;transition:width .2s}
+.toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--panel-2);border:1px solid var(--line-2);border-radius:11px;padding:10px 14px;font-size:13.5px;z-index:6;display:flex;gap:12px;align-items:center;box-shadow:0 18px 40px -18px #000;max-width:90vw}
+.toast[hidden]{display:none}
+.toast.err{border-color:color-mix(in srgb,var(--c-fizz) 60%,transparent)}
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line-2);border-radius:16px;padding:20px 22px;max-width:540px}
+dialog::backdrop{background:rgb(0 0 0 / .6)}
+dialog h2{margin:0 0 10px;font-size:18px;font-weight:500}
+dialog p,dialog li{color:var(--ink-2);font-size:13.5px}
+dialog ul{padding-left:18px;display:grid;gap:6px}
+kbd{font-family:var(--mono);font-size:11.5px;border:1px solid var(--line-2);border-radius:5px;padding:1px 5px}
+@media (max-width:1180px){.main{grid-template-columns:1fr}.transport{grid-template-columns:auto auto auto 1fr}.transport .wave{grid-column:1/-1;order:9}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="desk">
+  <header class="panel top">
+    <div class="brand"><span class="mark" aria-hidden="true"><i></i></span><span><b>POLISH</b><small>Squaredrum studio</small></span></div>
+    <div class="file">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--lime)" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+      <div style="min-width:0"><div class="t" id="fname">No song open</div><div class="m" id="fmeta">Open a song to start</div></div>
+    </div>
+    <button class="btn" id="open" type="button"><svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 21h14"/></svg>New song</button>
+    <button class="btn" id="reset" type="button" disabled><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Reset to auto</button>
+    <div class="seg caps lime" role="group" aria-label="View" id="mode"><button type="button" data-mode="simple">Simple</button><button type="button" data-mode="pro">Pro</button></div>
+    <button class="btn" id="help" type="button" aria-label="How it works" title="How it works">?</button>
+    <a class="btn" href="/" title="Back to Squaredrum Admin">Admin</a>
+  </header>
+
+  <section class="panel transport" aria-label="Playback">
+    <div class="seg caps ab" role="group" aria-label="Listen to" id="ab"><button type="button" data-ab="0">Original</button><button type="button" data-ab="1">Polished<small id="ab-db"></small></button></div>
+    <button type="button" class="fair" id="fair" aria-pressed="true" title="Plays both at the same loudness, so louder doesn't fool you"><span class="sw"></span>Fair compare</button>
+    <button type="button" class="play" id="play" aria-label="Play" disabled><svg viewBox="0 0 24 24" id="play-ic"><path d="M7 4v16l13-8z"/></svg></button>
+    <div class="wave" id="wave" role="slider" aria-label="Position" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><canvas id="wave-c"></canvas></div>
+    <div class="time num" id="time">0:00 / 0:00</div>
+    <button class="btn go" id="export" type="button" disabled><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Export</button>
+  </section>
+
+  <section class="panel setup" aria-label="Song setup">
+    <label class="grp"><span class="cap">Song type</span><select id="songtype"></select></label>
+    <div class="grp"><span class="cap">Source</span><div class="seg" role="group" aria-label="Source" id="source"></div></div>
+    <div class="sp"></div>
+    <div class="grp"><span class="cap">Character</span><div class="seg" role="group" aria-label="Character" id="character"></div></div>
+  </section>
+
+  <section class="main">
+    <div class="panel fixcol">
+      <div class="dial" id="dial" role="slider" tabindex="0" aria-label="Fix amount" aria-valuemin="0" aria-valuemax="100" aria-valuenow="70">
+        <svg viewBox="0 0 160 160" aria-hidden="true"><circle cx="80" cy="80" r="66" fill="none" stroke="#24272c" stroke-width="9" stroke-dasharray="311 415" transform="rotate(135 80 80)" stroke-linecap="round"/>
+          <circle id="dial-arc" cx="80" cy="80" r="66" fill="none" stroke="var(--lime)" stroke-width="9" stroke-dasharray="0 415" transform="rotate(135 80 80)" stroke-linecap="round"/></svg>
+        <div class="v"><div><span class="cap">Fix</span><b id="fix-v">70<small>%</small></b></div></div>
+      </div>
+      <div class="seg strength" role="group" aria-label="Strength" id="strength"><button type="button" data-fix="40">Light</button><button type="button" data-fix="70">Balanced</button><button type="button" data-fix="100">Strong</button></div>
+      <div class="autoline" id="autoline">AUTO: not run yet</div>
+      <div class="notes"><div class="cap">What I changed</div><ul id="notes"><li style="--c:var(--mute)">Open a song. Polish listens to the whole track, sets itself, and tells you what it changed.</li></ul></div>
+    </div>
+    <div class="panel specpanel">
+      <div class="spechead"><span class="cap">Spectrum</span>
+        <div class="legend"><span><i style="border-color:#8a9099"></i>Original</span><span><i style="border-color:var(--lime)"></i>Polished</span><span><i style="border-color:var(--c-tone);border-top-style:dashed"></i>Tone match EQ ×2</span><span class="num" style="color:var(--faint)">shown with 4.5 dB/oct tilt</span></div></div>
+      <div class="spec"><canvas id="spec-c" role="img" aria-label="Spectrum of the original and polished song"></canvas></div>
+      <div class="readout" id="readout"><span>IN <b>—</b></span><span>OUT <b>—</b></span></div>
+    </div>
+    <div class="panel macros">
+      <div class="cap">Macros</div>
+      <div id="macros" style="display:grid;gap:14px"></div>
+      <button class="link" id="reset2" type="button">Reset to auto</button>
+    </div>
+  </section>
+
+  <section class="mods simple" id="mods" aria-label="Modules"></section>
+</div>
+
+<div class="drop" id="drop">
+  <div class="box">
+    <h2 id="drop-h">Drop a song here</h2>
+    <p>A finished Suno or Mozart song, or a stem. Polish listens to the whole track, sets itself, and you compare before and after. Fair compare plays both at the same loudness.</p>
+    <button class="btn go" id="choose" type="button">Choose a file</button>
+    <div class="fine">WAV, MP3, FLAC, M4A or AIFF · up to 15 minutes · stays on this Mac</div>
+    <div class="progress" id="load-prog" hidden><i></i></div>
+    <div class="fine" id="load-msg"></div>
+    <div class="x"><button class="link" id="drop-close" type="button" hidden>Keep the current song</button></div>
+  </div>
+</div>
+<input type="file" id="file" accept="audio/*,.wav,.mp3,.flac,.m4a,.aif,.aiff" hidden>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<dialog id="export-dlg">
+  <h2>Export the polished song</h2>
+  <p>Renders the whole song with these settings, then asks where to save it.</p>
+  <div class="seg" role="group" aria-label="Format" id="fmt" style="margin:6px 0 14px"><button type="button" data-fmt="wav24">WAV 24-bit</button><button type="button" data-fmt="wav16">WAV 16-bit</button><button type="button" data-fmt="mp3">MP3 320</button></div>
+  <div class="progress" id="exp-prog" hidden style="width:100%;margin:0 0 12px"><i></i></div>
+  <p class="num" id="exp-msg" style="min-height:20px"></p>
+  <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" id="exp-cancel" type="button">Close</button><button class="btn go" id="exp-go" type="button">Export and save</button></div>
+</dialog>
+
+<dialog id="help-dlg">
+  <h2>How Polish works</h2>
+  <p>It's a cleanup before mastering, not a rebuild: less mud, boom and fizz, a clearer voice, a steadier level. It can't fix wrong notes or warbly vocals. Regenerate those first.</p>
+  <ul>
+    <li><b>Fix</b> sets how much of what it found it corrects. <b>Macros</b> push each area up or down from that (50% = as found).</li>
+    <li><b>Pro</b> opens every control. A knob you turn stays yours until <b>Reset to auto</b>. Double-click a knob to send it back to auto.</li>
+    <li><b>Listen</b> on a module plays only what that module works on.</li>
+    <li>The level is matched to the original, so mastering still sets the final loudness. The ceiling is −1 dBTP.</li>
+  </ul>
+  <p>Keys: <kbd>Space</kbd> play · <kbd>B</kbd> original / polished · <kbd>←</kbd> <kbd>→</kbd> 5 seconds</p>
+  <div style="display:flex;justify-content:flex-end"><button class="btn" id="help-close" type="button">Close</button></div>
+</dialog>
+
+<script>window.POLISH_TOKEN = "__TOKEN__";</script>
+<script type="module" src="/polish/app.js"></script>
+</body>
+</html>
