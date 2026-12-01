@@ -15,7 +15,8 @@ class PolishProcessor extends AudioWorkletProcessor {
     const inp = inputs[0], out = outputs[0];
     if (!inp || !inp.length) return true;
     const l = inp[0], r = inp[1] ?? inp[0];
-    this.chain.process(l, r, out[0], out[1] ?? new Float32Array(l.length));
+    const pol = outputs[1];
+    this.chain.process(l, r, out[0], out[1] ?? new Float32Array(l.length), pol?.[0] ?? null, pol?.[1] ?? null);
     return true;
   }
 }

@@ -76,6 +76,19 @@ button{cursor:pointer}
 .setup select{height:34px;border-radius:9px;border:1px solid var(--line-2);background-color:var(--panel-2);padding:0 30px 0 11px;min-width:190px;appearance:none;
   background-image:linear-gradient(45deg,transparent 50%,var(--mute) 50%),linear-gradient(135deg,var(--mute) 50%,transparent 50%);background-position:calc(100% - 15px) 15px,calc(100% - 10px) 15px;background-size:5px 5px;background-repeat:no-repeat}
 .setup .sp{flex:1}
+.stbtn{height:34px;min-width:240px;display:inline-flex;align-items:center;justify-content:space-between;gap:10px;border-radius:9px;border:1px solid var(--line-2);background:var(--panel-2);padding:0 11px;font-size:14px}
+.stbtn svg{width:15px;height:15px;stroke:var(--mute);fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.stbtn:hover{border-color:rgb(255 255 255 / .22)}
+.stmenu{position:fixed;inset:auto;margin:0;width:min(1080px,94vw);max-height:72vh;overflow:auto;padding:10px;background:var(--panel);color:var(--ink);border:1px solid var(--line-2);border-radius:14px;box-shadow:0 30px 70px -20px #000}
+.stmenu::backdrop{background:rgb(0 0 0 / .35)}
+.stgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.stopt{display:block;text-align:left;border:1px solid transparent;background:none;border-radius:10px;padding:11px 13px;color:var(--ink)}
+.stopt:hover{background:var(--panel-2)}
+.stopt[aria-pressed=true]{border-color:color-mix(in srgb,var(--lime) 45%,transparent);background:var(--lime-soft)}
+.stopt b{display:flex;align-items:baseline;gap:8px;font-weight:500;font-size:14.5px;margin-bottom:3px}
+.stopt b em{font-style:normal;font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--c-warmth)}
+.stopt span{display:block;font-size:12.5px;color:var(--mute);line-height:1.45}
+@media (max-width:900px){.stgrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 /* main row */
 .main{display:grid;grid-template-columns:300px minmax(0,1fr) 290px;gap:10px;min-height:420px}
@@ -196,7 +209,7 @@ kbd{font-family:var(--mono);font-size:11.5px;border:1px solid var(--line-2);bord
   </section>
 
   <section class="panel setup" aria-label="Song setup">
-    <label class="grp"><span class="cap">Song type</span><select id="songtype"></select></label>
+    <div class="grp"><span class="cap" id="st-lab">Song type</span><button type="button" class="stbtn" id="songtype" popovertarget="st-menu" aria-labelledby="st-lab st-name" aria-expanded="false"><span id="st-name">Custom</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>
     <div class="grp"><span class="cap">Source</span><div class="seg" role="group" aria-label="Source" id="source"></div></div>
     <div class="sp"></div>
     <div class="grp"><span class="cap">Character</span><div class="seg" role="group" aria-label="Character" id="character"></div></div>
@@ -240,6 +253,7 @@ kbd{font-family:var(--mono);font-size:11.5px;border:1px solid var(--line-2);bord
     <div class="x"><button class="link" id="drop-close" type="button" hidden>Keep the current song</button></div>
   </div>
 </div>
+<div popover id="st-menu" class="stmenu" role="dialog" aria-label="Song type"><div class="stgrid" id="st-grid"></div></div>
 <input type="file" id="file" accept="audio/*,.wav,.mp3,.flac,.m4a,.aif,.aiff" hidden>
 <div class="toast" id="toast" role="status" hidden></div>
 

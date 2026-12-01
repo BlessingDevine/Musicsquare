@@ -18,19 +18,24 @@ const setP = (o, path, v) => { const ks = path.split("."); const last = ks.pop()
 // ---------------------------------------------------------------- song types and sources
 
 const TYPES = {
-  custom: { name: "Custom", note: "No genre bias." },
-  afrohouse: { name: "Afro House", tilt: 0.3, monoBelow: 100, punch: 0.5, note: "Deep low end kept, kick a touch snappier." },
-  amapiano: { name: "Amapiano", tilt: 0.5, monoBelow: 100, boom: 0.4, note: "The log drum is the sound, so the boom cut stays gentle." },
-  afrobeats: { name: "Afrobeats", punch: 0.5, note: "Drums a little snappier." },
-  hiphop: { name: "Hip-Hop / Trap", tilt: 0.4, boom: 0.7, punch: 0.3, note: "808 weight kept." },
-  rnb: { name: "R&B / Soul", warmth: 0.08, air: 0.4, note: "A little warmer, a little more air." },
-  pop: { name: "Pop", air: 0.5, presence: 0.4, note: "Voice forward, brighter top." },
-  gospel: { name: "Gospel / Worship", presence: 0.3, tail: 0.6, note: "Voice forward; big reverbs mostly kept." },
-  rock: { name: "Rock / Punk", mud: 1.2, punch: 0.3, width: 0.05, note: "Guitars cleaned in the low mids." },
-  reggaeton: { name: "Reggaeton / Dancehall", punch: 0.5, monoBelow: 110, note: "Tight low end, snappy drums." },
-  country: { name: "Country / Folk", warmth: 0.05, punch: -0.5, presence: 0.3, note: "Natural dynamics, voice forward." },
-  jazz: { name: "Jazz / Acoustic", warmth: 0.05, level: 0.4, punch: -1, tone: 0.6, note: "Dynamics left mostly alone." },
-  ballad: { name: "Ballad / Piano", level: 0.6, punch: -1, warmth: 0.05, note: "Gentle: the quiet parts stay quiet." },
+  custom: { name: "Custom", note: "No genre bias. Auto goes by the audio alone." },
+  pop: { name: "Pop", presence: 0.4, air: 0.4, note: "Clear voice up front, gentle air, a balanced low end." },
+  hiphop: { name: "Hip-Hop & Trap", tilt: 0.4, boom: 0.7, monoBelow: 130, punch: 0.3, punchBand: "low", fizz: 1.2, note: "808 weight kept, lows mono, hi-hat fizz calmed, a firmer kick." },
+  rnb: { name: "R&B & Soul", air: 0.4, warmth: 0.08, band2: true, tail: 0.6, char: "tube", note: "Silky top, sibilance under control, warm Tube, room left around the voice." },
+  afrobeats: { name: "Afrobeats", punch: 0.5, air: 0.2, note: "Bright percussion, a steady groove, snappier drums." },
+  amapiano: { name: "Amapiano", tilt: 0.5, monoBelow: 100, boom: 0.4, note: "The log drum is the sound: gentle boom cut, deep lows kept." },
+  afrohouse: { name: "Afro House", tilt: 0.3, monoBelow: 100, punch: 0.5, punchBand: "low", level: 0.5, note: "Deep mono low end, a snappier kick, long builds left alone." },
+  reggaeton: { name: "Reggae, Dancehall & Reggaeton", punch: 0.5, monoBelow: 110, boom: 0.7, note: "Tight low end with the bass still big, snappy drums." },
+  edm: { name: "EDM & Dance", monoBelow: 140, width: 0.08, punch: 0.5, punchBand: "low", level: 0.15, note: "Mono low end, a wider top, a harder kick. Drops are never levelled." },
+  gospel: { name: "Gospel & Worship", presence: 0.3, tail: 0.5, note: "Voice and choir forward; big reverbs mostly kept." },
+  rock: { name: "Rock & Pop-Punk", mud: 1.2, fizz: 1.2, punch: 0.4, punchBand: "snare", note: "Cleaner guitar low mids, calmer cymbals, the snare cracks again." },
+  metal: { name: "Metal & Heavy", mud: 1.4, fizz: 1.3, band2: true, airScale: 0, punch: 0.5, punchBand: "snare", level: 1.2, note: "Strong mud and fizz control, no added air, snare punch, a steady level." },
+  country: { name: "Acoustic, Folk & Country", mud: 1.1, air: 0.3, tail: 0.8, punch: -1, level: 0.5, presence: 0.3, note: "Boxy guitar opened up, an open top, shorter reverb tails, dynamics kept." },
+  ballad: { name: "Ballad & Piano", level: 0.4, punch: -1, presence: 0.3, air: 0.3, note: "Dynamics protected: voice forward, a little air, no punch." },
+  lofi: { name: "Lo-fi & Chill", airScale: 0, fizz: 0.5, tone: 0.5, punch: -1, char: "tape", note: "The dull top is the style: only the lows get cleaned, with Tape added." },
+  cinematic: { name: "Cinematic & Orchestral", level: 0.15, tail: 0, punch: -1, tone: 0.5, stab: 0, widthKeep: true, note: "Dynamics and the hall protected. Only mud and harsh peaks are touched." },
+  jazz: { name: "Jazz, Blues & Vintage", warmth: 0.05, width: -0.05, punch: -1, level: 0.4, tone: 0.6, char: "tube", note: "Warm and natural, a slightly narrow image, Tube." },
+  ambient: { name: "Ambient & Atmospheric", light: 0.6, stab: 0, tail: 0, level: 0.3, punch: -1, widthKeep: true, note: "A light touch. Width and movement are part of the style." },
 };
 const SOURCES = [["full", "Full mix"], ["vocals", "Vocals"], ["beat", "Beat"], ["bass", "Bass"], ["inst", "Instrumental"]];
 const CHARS = [["clean", "Clean"], ["tape", "Tape"], ["tube", "Tube"]];
@@ -54,6 +59,7 @@ const S = {
   meas: null, measuring: false, dirty: false, measId: 0, measTimer: 0, fmt: ls("fmt", "wav24"),
 };
 if (!TYPES[S.songType]) S.songType = "custom";
+const cssCache = new Map();
 
 // ---------------------------------------------------------------- auto: what the analysis asks for
 
@@ -107,6 +113,15 @@ function autoBase(an, source, typeId) {
   if (source === "beat") { p.vocal.presence = 0; p.vocal.tail = 0; p.fizz.band2 = false; p.punch.attack = Math.min(4, p.punch.attack + 1); }
   if (source === "bass") { p.low.hp = 25; p.low.monoBelow = 150; p.low.mono = 1; p.fizz.on = false; p.air.air = 0; p.vocal.presence = 0; p.vocal.tail = 0; p.stereo.width = 1; p.stereo.stabilize = 0; }
   if (source === "inst") { p.vocal.presence = 0; p.vocal.tail = 0; p.fizz.band2 = false; }
+
+  // song type extras
+  if (T.fizz) { p.fizz.max = clamp(p.fizz.max * T.fizz, 0, 10); p.fizz.max2 = clamp(p.fizz.max2 * T.fizz, 0, 10); }
+  if (T.band2 && an.fizz2 && source !== "bass") p.fizz.band2 = true;
+  if (T.airScale !== undefined) p.air.air = p.air.air * T.airScale + (T.air ?? 0) * T.airScale;
+  if (T.stab !== undefined) p.stereo.stabilize *= T.stab;
+  if (T.widthKeep) p.stereo.width = Math.max(1, p.stereo.width);
+  if (T.punchBand) p.punch.band = T.punchBand;
+  if (T.light) { const k = T.light; p.low.boomCut *= k; p.mud.depth *= k; p.fizz.max *= k; p.fizz.max2 *= k; p.tone.amount *= k; p.vocal.presence *= k; p.air.air *= k; }
   return p;
 }
 
@@ -301,7 +316,8 @@ function paintAll() {
   document.querySelectorAll("#strength button").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.fix) === S.fix)));
   document.querySelectorAll("#source button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === S.source)));
   document.querySelectorAll("#character button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === S.character)));
-  $("songtype").value = S.songType;
+  $("st-name").textContent = TYPES[S.songType].name;
+  document.querySelectorAll("#st-grid .stopt").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === S.songType)));
   $("fix-v").innerHTML = `${S.fix}<small>%</small>`;
   $("dial-arc").setAttribute("stroke-dasharray", `${(311 * S.fix) / 100} 415`);
   $("dial").setAttribute("aria-valuenow", S.fix);
@@ -360,9 +376,16 @@ function canvasCtx(c) {
   const g = c.getContext("2d"); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, r.width, r.height);
   return [g, r.width, r.height];
 }
-const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const cssVar = (n) => { if (!cssCache.has(n)) cssCache.set(n, getComputedStyle(document.documentElement).getPropertyValue(n).trim()); return cssCache.get(n); };
 
+let toneMemo = { key: "", vals: null };
 function toneCurve(fs, p) {
+  const key = JSON.stringify([p.tone.on, p.tone.amount, p.tone.gains, S.an.sr]);
+  if (toneMemo.key === key) return toneMemo.vals;
+  toneMemo = { key, vals: toneCurveRaw(fs, p) };
+  return toneMemo.vals;
+}
+function toneCurveRaw(fs, p) {
   const bqs = TONE_BANDS.map((fc, i) => {
     const type = i === 0 ? "lowshelf" : i === TONE_BANDS.length - 1 ? "highshelf" : "peak";
     return new Biquad().set(type, fc, type === "peak" ? 1 : 0.707, p.tone.gains[i] * p.tone.amount, S.an.sr);
@@ -372,13 +395,27 @@ function toneCurve(fs, p) {
 
 function smooth(vals, w) { return vals.map((_, i) => { let s = 0, n = 0; for (let k = i - w; k <= i + w; k++) if (k >= 0 && k < vals.length) { s += vals[k]; n++; } return s / n; }); }
 
+/** Live analyser → the same 1/12-octave points (and dB scale) as the worker's long-term spectrum. */
+function liveCurve(node, bins) {
+  if (!S.bandIdx || S.bandSr !== S.ctx.sampleRate) {
+    const hzBin = S.ctx.sampleRate / node.fftSize;
+    S.bandIdx = S.an.spec.f.map((fc) => { const lo = Math.max(1, Math.floor((fc * 2 ** (-1 / 12)) / hzBin)); return [lo, Math.min(node.frequencyBinCount, Math.max(lo + 1, Math.ceil((fc * 2 ** (1 / 12)) / hzBin)))]; });
+    S.bandSr = S.ctx.sampleRate;
+  }
+  node.getFloatFrequencyData(bins);
+  // +6.9 dB: analyser (Blackman, |X|/N) to the worker's scale (Hann, power over N²/4), for noise-like music
+  return S.bandIdx.map(([lo, hi]) => { let s = 0; for (let k = lo; k < hi; k++) s += Math.pow(10, bins[k] / 10); return 10 * Math.log10(s / (hi - lo) + 1e-20) + 6.9; });
+}
+
 function drawSpectrum() {
   const c = $("spec-c"); if (!c || !S.an) return;
   const [g, W, H] = canvasCtx(c), an = S.an, p = S.p, fs = an.spec.f;
+  const live = S.playing && S.anO;
   const padB = 18, x = (f) => (Math.log(f / 20) / Math.log(1000)) * W;
   const tilt = (f) => 4.5 * Math.log2(f / 1000);
-  const orig = smooth(an.spec.mid.map((v, i) => v + tilt(fs[i])), 2);
-  let ref = 0, nref = 0; fs.forEach((f, i) => { if (f >= 100 && f <= 10000) { ref += orig[i]; nref++; } }); ref /= nref;
+  const longOrig = smooth(an.spec.mid.map((v, i) => v + tilt(fs[i])), 2);
+  const orig = live ? smooth(liveCurve(S.anO, S.binsO).map((v, i) => v + tilt(fs[i])), 2) : longOrig;
+  let ref = 0, nref = 0; fs.forEach((f, i) => { if (f >= 100 && f <= 10000) { ref += longOrig[i]; nref++; } }); ref /= nref;
   const y = (v) => clamp(((8 - (v - ref)) / 40) * (H - padB), 0, H - padB);
   g.strokeStyle = "rgb(255 255 255 / .05)"; g.lineWidth = 1; g.fillStyle = cssVar("--faint"); g.font = `10px ${cssVar("--mono")}`; g.textAlign = "center";
   for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) { g.beginPath(); g.moveTo(x(f), 0); g.lineTo(x(f), H - padB); g.stroke(); g.fillText(f >= 1000 ? `${f / 1000}k` : f, x(f), H - 4); }
@@ -391,13 +428,16 @@ function drawSpectrum() {
   if (p.fizz.on) zone(p.fizz.freq * 2 ** -0.3, Math.min(20000, p.fizz.freq * 2 ** 0.3), "--c-fizz", p.fizz.max / 30);
   if (p.fizz.on && p.fizz.band2) zone(p.fizz.freq2 * 2 ** -0.3, p.fizz.freq2 * 2 ** 0.3, "--c-punch", p.fizz.max2 / 30);
   const trace = (vals) => { g.beginPath(); vals.forEach((v, i) => (i ? g.lineTo(x(fs[i]), y(v)) : g.moveTo(x(fs[i]), y(v)))); };
-  if (S.meas) {
-    const pol = smooth(S.meas.out.mid.map((v, i) => v + tilt(fs[i]) + (S.makeup - S.meas.makeup)), 2);
+  const polVals = live ? liveCurve(S.anP, S.binsP) : S.meas ? S.meas.out.mid.map((v) => v + (S.makeup - S.meas.makeup)) : null;
+  if (polVals) {
+    const pol = smooth(polVals.map((v, i) => v + tilt(fs[i])), 2);
     trace(pol); g.lineTo(W, H - padB); g.lineTo(0, H - padB); g.closePath();
     const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, "rgb(201 236 63 / .13)"); gr.addColorStop(1, "rgb(201 236 63 / 0)"); g.fillStyle = gr; g.fill();
     trace(pol); g.strokeStyle = cssVar("--lime"); g.lineWidth = 2; g.lineJoin = "round"; g.stroke();
   }
   trace(orig); g.strokeStyle = "#8a9099"; g.lineWidth = 1.4; g.stroke();
+  g.textAlign = "left"; g.font = `10px ${cssVar("--mono")}`; g.fillStyle = live ? cssVar("--lime") : cssVar("--faint");
+  g.fillText(live ? "● LIVE" : "WHOLE SONG", 8, 14);
   // tone match EQ, dashed, ×2, around a baseline low in the panel
   const tc = toneCurve(fs, p), base = (H - padB) * 0.74, sc = (2 * (H - padB)) / 40;
   g.setLineDash([5, 4]); g.beginPath(); fs.forEach((f, i) => { const yy = base - tc[i] * sc; i ? g.lineTo(x(f), yy) : g.moveTo(x(f), yy); });
@@ -512,8 +552,15 @@ async function ensureAudio(sr) {
   if (S.ctx) { try { await S.ctx.close(); } catch {} }
   S.ctx = new AudioContext({ sampleRate: sr, latencyHint: "playback" });
   await S.ctx.audioWorklet.addModule("/polish/worklet.js");
-  S.node = new AudioWorkletNode(S.ctx, "polish", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: "explicit", channelInterpretation: "speakers" });
-  S.node.connect(S.ctx.destination);
+  S.node = new AudioWorkletNode(S.ctx, "polish", { numberOfInputs: 1, numberOfOutputs: 2, outputChannelCount: [2, 2], channelCount: 2, channelCountMode: "explicit", channelInterpretation: "speakers" });
+  S.node.connect(S.ctx.destination, 0);
+  // live spectrum: the original (fed from the source) and the polished signal (worklet output 2), into a muted sink
+  const mk = () => { const a = S.ctx.createAnalyser(); a.fftSize = 8192; a.smoothingTimeConstant = 0.8; a.minDecibels = -140; a.maxDecibels = 0; return a; };
+  S.anO = mk(); S.anP = mk(); S.bandIdx = null;
+  S.binsO = new Float32Array(S.anO.frequencyBinCount); S.binsP = new Float32Array(S.anP.frequencyBinCount);
+  const sink = S.ctx.createGain(); sink.gain.value = 0;
+  S.anO.connect(sink); S.anP.connect(sink); sink.connect(S.ctx.destination);
+  S.node.connect(S.anP, 1);
 }
 
 async function openFile(file) {
@@ -561,17 +608,17 @@ function position() { return S.playing ? clamp(S.ctx.currentTime - S.startAt, 0,
 async function play() {
   if (!S.buf || S.playing) return;
   await S.ctx.resume();
-  const src = S.ctx.createBufferSource(); src.buffer = S.buf; src.connect(S.node);
+  const src = S.ctx.createBufferSource(); src.buffer = S.buf; src.connect(S.node); src.connect(S.anO);
   S.node.port.postMessage({ type: "reset" });
   if (S.offset >= S.buf.duration - 0.05) S.offset = 0;
   src.start(0, S.offset); S.startAt = S.ctx.currentTime - S.offset; S.src = src; S.playing = true;
-  src.onended = () => { if (S.src === src && S.playing) { S.playing = false; S.offset = 0; S.src = null; paintPlay(); drawWave(); } };
+  src.onended = () => { if (S.src === src && S.playing) { S.playing = false; S.offset = 0; S.src = null; paintPlay(); drawWave(); drawSpectrum(); } };
   paintPlay(); loop();
 }
-function stop() { if (S.src) { S.offset = position(); S.playing = false; try { S.src.stop(); } catch {} S.src = null; } paintPlay(); }
+function stop() { if (S.src) { S.offset = position(); S.playing = false; try { S.src.stop(); } catch {} S.src = null; } paintPlay(); drawSpectrum(); }
 function seek(t) { const was = S.playing; stop(); S.offset = clamp(t, 0, S.buf.duration); if (was) play(); else drawWave(); }
 function paintPlay() { $("play-ic").innerHTML = S.playing ? '<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>' : '<path d="M7 4v16l13-8z"/>'; $("play").setAttribute("aria-label", S.playing ? "Pause" : "Play"); }
-function loop() { drawWave(); if (S.playing) requestAnimationFrame(loop); }
+function loop() { drawWave(); if (S.playing) { drawSpectrum(); requestAnimationFrame(loop); } }
 
 // ---------------------------------------------------------------- export
 
@@ -623,7 +670,7 @@ function toast(html, err = false, actions = []) {
 // ---------------------------------------------------------------- wiring
 
 function init() {
-  $("songtype").innerHTML = Object.entries(TYPES).map(([k, t]) => `<option value="${k}">${esc(t.name)}</option>`).join("");
+  $("st-grid").innerHTML = Object.entries(TYPES).map(([k, t]) => `<button type="button" class="stopt" data-v="${k}" aria-pressed="false"><b>${esc(t.name)}${t.char ? `<em>${t.char}</em>` : ""}</b><span>${esc(t.note)}</span></button>`).join("");
   $("source").innerHTML = SOURCES.map(([v, t]) => `<button type="button" data-v="${v}">${t}</button>`).join("");
   $("character").innerHTML = CHARS.map(([v, t]) => `<button type="button" data-v="${v}">${t}</button>`).join("");
   $("macros").innerHTML = MACROS.map(([k, name, sub]) => `<label class="macro"><b>${name.toUpperCase()}</b><span class="pc" id="mv-${k}">50 %</span><small>${sub}</small><input type="range" min="0" max="100" step="1" value="50" id="m-${k}" aria-label="${name}"></label>`).join("");
@@ -632,7 +679,21 @@ function init() {
     $(`m-${k}`).addEventListener("dblclick", () => { S.macros[k] = 50; changed(); });
   }
   const reauto = () => { if (S.an) S.auto = autoBase(S.an, S.source, S.songType); changed(); };
-  $("songtype").addEventListener("change", (e) => { S.songType = e.target.value; save("songType", S.songType); reauto(); });
+  const menu = $("st-menu"), stBtn = $("songtype");
+  menu.addEventListener("toggle", (e) => {
+    stBtn.setAttribute("aria-expanded", String(e.newState === "open"));
+    if (e.newState !== "open") return;
+    const r = stBtn.getBoundingClientRect();
+    menu.style.top = `${Math.min(r.bottom + 6, innerHeight - menu.offsetHeight - 12)}px`;
+    menu.style.left = `${Math.max(12, Math.min(r.left, innerWidth - menu.offsetWidth - 12))}px`;
+    (menu.querySelector('[aria-pressed="true"]') ?? menu.querySelector(".stopt"))?.focus();
+  });
+  $("st-grid").addEventListener("click", (e) => {
+    const b = e.target.closest(".stopt"); if (!b) return;
+    S.songType = b.dataset.v; save("songType", S.songType);
+    const ch = TYPES[S.songType].char; if (ch) { S.character = ch; save("character", ch); }
+    menu.hidePopover(); stBtn.focus(); reauto();
+  });
   $("source").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; S.source = b.dataset.v; save("source", S.source); reauto(); });
   $("character").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; S.character = b.dataset.v; save("character", S.character); changed(); });
   $("strength").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; S.fix = Number(b.dataset.fix); save("fix", S.fix); changed(); });

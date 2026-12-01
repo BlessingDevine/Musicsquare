@@ -205,7 +205,7 @@ export class Chain {
   }
 
   /** inL/inR → outL/outR (same length). Live, out carries the A/B mix; offline, pass ab = 1 and fair = 0. */
-  process(inL, inR, outL, outR) {
+  process(inL, inR, outL, outR, pL = null, pR = null) { // pL/pR: the polished signal alone (live spectrum)
     const p = this.p, f = this.f, e = this.e, s = this.s, st = this.stats, listen = p.listen;
     const n = inL.length, cap = this.gq.length, L = this.L, D = L + 7;
     for (let i = 0; i < n; i++) {
@@ -383,6 +383,7 @@ export class Chain {
       const a = this.abV, fg = this.fairLin ?? 1;
       outL[i] = odl * (1 - a) + yl * fg * a;
       outR[i] = odr * (1 - a) + yr * fg * a;
+      if (pL) { pL[i] = yl; pR[i] = yr; }
     }
   }
 
