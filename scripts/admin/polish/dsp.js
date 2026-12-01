@@ -131,7 +131,7 @@ export class Chain {
     this.gq = new Float32Array(this.L + 4); this.gqIdx = new Float64Array(this.L + 4); // monotonic deque for the window minimum
     this.qh = 0; this.qt = 0; this.n = 0;
     this.box = new Float32Array(this.L).fill(1); this.boxSum = this.L; this.boxP = 0;
-    this.hold = 1; this.limRel = coef(80, sr);
+    this.hold = 1; this.limRel = coef(80, sr); this.limMin = 1; // limMin: lowest limiter gain since the meter last read it
     this.hl = new Float64Array(12); this.hr = new Float64Array(12); this.hp_ = 0;
     this.ab = 1; this.abV = 1; this.abK = coef(15, sr); this.fair = 0; // ab: 1 = polished, 0 = original; fair = dB added to polished
     this.stats = null;
@@ -366,6 +366,7 @@ export class Chain {
       this.hold = Math.min(this.gq[this.qh], this.limRel * this.hold + (1 - this.limRel));
       this.boxSum += this.hold - this.box[this.boxP]; this.box[this.boxP] = this.hold; this.boxP = (this.boxP + 1) % L;
       const gain = Math.min(this.boxSum / L, 1);
+      if (gain < this.limMin) this.limMin = gain;
 
       // delay line: audio leaves L samples later, so the gain is already down when a peak arrives
       const dp = this.dp;

@@ -279,6 +279,57 @@ async function polishSave(req, rawName, fmt) {
   }
 }
 
+// Vocal check: Demucs splits off the vocal (~16 s a song on the GPU), then the vocal's level against the whole mix
+// decides. Same method and threshold as agent-tools/mastering/master.py (VOCAL_MIN_DB): below −14 dB = instrumental
+// (instrument bleed in Mozart instrumentals reached −17.7 dB; sung vocals sit near −6 dB).
+const MASTERING = process.env.SQ_MASTERING ?? join(homedir(), "Desktop/SQUARE MUSIC PROJECTS/SQUARE BUSINESS/agent-tools/mastering");
+const VOCAL_MIN_DB = -14;
+let polishVocalChild = null;
+
+function runQuiet(cmd, args) {
+  return new Promise((done, fail) => {
+    const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+    polishVocalChild = child;
+    let out = "", err = "";
+    child.stdout.on("data", (b) => (out += b));
+    child.stderr.on("data", (b) => (err = (err + b).slice(-2000)));
+    child.on("error", fail);
+    child.on("close", (code, sig) => (code === 0 ? done(out) : fail(new Error(sig ? "Stopped." : err.trim().split("\n").pop() || `exit ${code}`))));
+  });
+}
+
+/** The venvs live in SQUARE BUSINESS (Google Drive): a cold first start can take minutes while Drive fetches PyTorch.
+ *  Opening /polish loads Demucs once in the background so the first vocal check is quick. */
+let polishWarmed = false;
+function polishWarm() {
+  if (polishWarmed) return;
+  polishWarmed = true;
+  const py = join(MASTERING, ".venv-stems/bin/python");
+  if (existsSync(py)) spawn(py, ["-c", "import torch, demucs.pretrained as p; p.get_model('htdemucs')"], { stdio: "ignore" }).on("error", () => {});
+}
+
+async function polishVocals(req, rawName) {
+  const demucs = join(MASTERING, ".venv-stems/bin/demucs"), py = join(MASTERING, ".venv/bin/python");
+  if (!existsSync(demucs) || !existsSync(py)) { req.resume(); return { available: false }; }
+  if (Number(req.headers["content-length"] ?? 0) > 500 * 1024 ** 2) throw new Error("That song is over 500 MB.");
+  try { polishVocalChild?.kill("SIGTERM"); } catch {} // a newer song replaces an unfinished check
+  const ext = (extname(String(rawName ?? "")).toLowerCase().match(/^\.(wav|mp3|flac|m4a|aiff?|aac|ogg)$/) ?? [".audio"])[0];
+  const dir = join(tmpdir(), `polish-vox-${randomBytes(6).toString("hex")}`);
+  mkdirSync(dir);
+  try {
+    await pipeline(req, createWriteStream(join(dir, `in${ext}`)));
+    await runQuiet("ffmpeg", ["-v", "error", "-y", "-i", join(dir, `in${ext}`), "-ac", "2", "-ar", "44100", join(dir, "song.wav")]);
+    await runQuiet(demucs, ["-n", "htdemucs", "--two-stems", "vocals", "--float32", "--clip-mode", "none", "-d", "mps", "-o", join(dir, "stems"), join(dir, "song.wav")]);
+    const stems = join(dir, "stems/htdemucs/song");
+    const code = "import sys,numpy as np,soundfile as sf\nv,_=sf.read(sys.argv[1],dtype='float32')\nn,_=sf.read(sys.argv[2],dtype='float32')\nm=v+n\nprint(20*np.log10(np.sqrt(np.mean(v**2))/(np.sqrt(np.mean(m**2))+1e-12)+1e-12))";
+    const vocalDb = Math.round(Number((await runQuiet(py, ["-c", code, join(stems, "vocals.wav"), join(stems, "no_vocals.wav")])).trim()) * 10) / 10;
+    if (!Number.isFinite(vocalDb)) throw new Error("Couldn't measure the vocal.");
+    return { available: true, vocalDb, hasVocals: vocalDb >= VOCAL_MIN_DB, threshold: VOCAL_MIN_DB };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 // --- upscale images: Upload → To upscale, Upscale → Upscaled, Download → a folder you choose ---
 
 const IMG_THUMBS = join(tmpdir(), "squaredrum-upscale-thumbs");
@@ -745,12 +796,14 @@ createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host}`);
     if (req.method === "GET" && url.pathname === "/") return send(res, 200, PAGE.replace("__TOKEN__", TOKEN), "text/html; charset=utf-8");
     if (url.pathname === "/health") return send(res, 200, { ok: true });
+    if (req.method === "GET" && url.pathname === "/polish") polishWarm();
     if (req.method === "GET" && url.pathname === "/polish") return send(res, 200, readFileSync(join(POLISH_DIR, "index.html"), "utf8").replace("__TOKEN__", TOKEN), "text/html; charset=utf-8");
     if (req.method === "GET" && url.pathname.startsWith("/polish/") && POLISH_FILES.has(url.pathname.slice(8))) {
       return send(res, 200, readFileSync(join(POLISH_DIR, url.pathname.slice(8)), "utf8"), "text/javascript; charset=utf-8");
     }
     if (req.headers["x-admin-token"] !== TOKEN) return send(res, 403, { error: "Reload the page." });
     if (req.method === "POST" && url.pathname === "/api/polish/save") return send(res, 200, await polishSave(req, url.searchParams.get("name"), url.searchParams.get("fmt")));
+    if (req.method === "POST" && url.pathname === "/api/polish/vocals") return send(res, 200, await polishVocals(req, url.searchParams.get("name")));
     if (req.method === "POST" && url.pathname === "/api/polish/reveal") {
       const p = String((await body(req)).path ?? "");
       if (!polishSaved.has(p) || !existsSync(p)) return send(res, 404, { error: "That file isn't there any more." });

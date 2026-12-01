@@ -57,6 +57,7 @@ const S = {
   over: {}, ab: 1, fair: ls("fair", true), listen: null,
   p: defaultParams(), auto: null, makeup: 0,
   meas: null, measuring: false, dirty: false, measId: 0, measTimer: 0, fmt: ls("fmt", "wav24"),
+  file: null, vocals: null, vocalDb: null, vocalCheck: 0, sourceAuto: false, live: null, engaged: {},
 };
 if (!TYPES[S.songType]) S.songType = "custom";
 const cssCache = new Map();
@@ -110,13 +111,13 @@ function autoBase(an, source, typeId) {
 
   // what the source is changes what makes sense
   if (source === "vocals") { p.low.hp = 80; p.low.monoBelow = 150; p.low.mono = 1; p.low.boomCut = 0; p.punch.attack = 0; p.stereo.width = 1; p.stereo.stabilize = 0; p.tone.amount *= 0.5; }
-  if (source === "beat") { p.vocal.presence = 0; p.vocal.tail = 0; p.fizz.band2 = false; p.punch.attack = Math.min(4, p.punch.attack + 1); }
-  if (source === "bass") { p.low.hp = 25; p.low.monoBelow = 150; p.low.mono = 1; p.fizz.on = false; p.air.air = 0; p.vocal.presence = 0; p.vocal.tail = 0; p.stereo.width = 1; p.stereo.stabilize = 0; }
-  if (source === "inst") { p.vocal.presence = 0; p.vocal.tail = 0; p.fizz.band2 = false; }
+  if (source === "beat") { p.vocal.on = false; p.fizz.band2 = false; p.punch.attack = Math.min(4, p.punch.attack + 1); }
+  if (source === "bass") { p.low.hp = 25; p.low.monoBelow = 150; p.low.mono = 1; p.fizz.on = false; p.air.air = 0; p.vocal.on = false; p.stereo.width = 1; p.stereo.stabilize = 0; }
+  if (source === "inst") { p.vocal.on = false; p.fizz.band2 = false; } // no voice: nothing to bring forward, no sibilance band
 
   // song type extras
   if (T.fizz) { p.fizz.max = clamp(p.fizz.max * T.fizz, 0, 10); p.fizz.max2 = clamp(p.fizz.max2 * T.fizz, 0, 10); }
-  if (T.band2 && an.fizz2 && source !== "bass") p.fizz.band2 = true;
+  if (T.band2 && an.fizz2 && (source === "full" || source === "vocals")) p.fizz.band2 = true;
   if (T.airScale !== undefined) p.air.air = p.air.air * T.airScale + (T.air ?? 0) * T.airScale;
   if (T.stab !== undefined) p.stereo.stabilize *= T.stab;
   if (T.widthKeep) p.stereo.width = Math.max(1, p.stereo.width);
@@ -237,7 +238,8 @@ function buildMods() {
       ${m.noToggle ? "" : `<button type="button" class="tog" role="switch" data-on="${m.id}" aria-checked="true" aria-label="${esc(m.name)} on"></button>`}</h3>`;
     if (!pro) return `<article class="panel mod" data-mod="${m.id}" style="--c:var(${m.c})">${head}<div class="body"><div class="sum"></div><div class="sub2"></div><div class="bar"><i></i></div></div></article>`;
     const opts = (m.opts ?? []).map((o) => `<div class="seg" role="group" data-opt="${o.path}">${o.items.map(([v, t]) => `<button type="button" data-v='${JSON.stringify(v)}'>${esc(t)}</button>`).join("")}</div>`).join("");
-    return `<article class="panel mod" data-mod="${m.id}" style="--c:var(${m.c})">${head}<div class="body">
+    const vm = ["low", "mud", "vocal", "fizz", "punch", "stereo", "level", "out"].includes(m.id) ? `<div class="vmeter" aria-hidden="true"><i></i></div>` : "";
+    return `<article class="panel mod" data-mod="${m.id}" style="--c:var(${m.c})">${head}${vm}<div class="body">
       ${m.mini ? `<canvas class="mini" id="tone-mini" aria-hidden="true"></canvas>` : ""}
       <div class="knobs">${m.knobs.map(knobHTML).join("")}</div>
       ${opts || m.effective ? `<div class="opts">${opts}${m.effective ? `<span class="note" id="warm-eff"></span>` : ""}</div>` : ""}
@@ -269,7 +271,7 @@ function summaries(p) {
     low: { sum: on("low") ? `Mono ${Math.round(p.low.mono * 100)} % below ${p.low.monoBelow} Hz${p.low.boomCut > 0.1 ? ` · boom −${p.low.boomCut.toFixed(1)} dB` : ""}` : "Off", sub: "Tighter, mono low end", act: on("low") ? clamp(p.low.mono * 0.4 + stat("boom") / 2, 0, 1) : 0 },
     tone: { sum: on("tone") ? toneText(p) : "Off", sub: "Balanced tone overall", act: on("tone") ? clamp((p.tone.gains.reduce((a, g) => a + Math.abs(g), 0) * p.tone.amount) / 6, 0, 1) : 0 },
     mud: { sum: !on("mud") ? "Off" : p.mud.depth > 0.1 ? `Up to −${p.mud.depth.toFixed(1)} dB at ${hz(p.mud.freq)}` : "No mud problem found", sub: "Less boxy low mids", act: on("mud") ? clamp(stat("mud") / 1.5, 0, 1) : 0 },
-    vocal: { sum: !on("vocal") ? "Off" : `Presence ${sdb(p.vocal.presence)} at ${hz(p.vocal.freq)}${p.vocal.tail > 0.1 ? ` · tails −${p.vocal.tail.toFixed(1)} dB` : ""}`, sub: "Voice forward, drier", act: on("vocal") ? clamp(Math.abs(p.vocal.presence) / 3 + stat("tail") / 2, 0, 1) : 0 },
+    vocal: { sum: !on("vocal") ? (S.vocals === false ? "Off: no vocals in this song" : S.source !== "full" && S.source !== "vocals" ? "Off: no vocals in this source" : "Off") : `Presence ${sdb(p.vocal.presence)} at ${hz(p.vocal.freq)}${p.vocal.tail > 0.1 ? ` · tails −${p.vocal.tail.toFixed(1)} dB` : ""}`, sub: "Voice forward, drier", act: on("vocal") ? clamp(Math.abs(p.vocal.presence) / 3 + stat("tail") / 2, 0, 1) : 0 },
     fizz: { sum: !on("fizz") ? "Off" : `Up to −${p.fizz.max.toFixed(1)} dB at ${hz(p.fizz.freq)}${p.fizz.band2 ? ` · −${p.fizz.max2.toFixed(1)} dB at ${hz(p.fizz.freq2)}` : ""}`, sub: "Calmer harsh top end", act: on("fizz") ? clamp((stat("fizz") + stat("fizz2")) / 1.5, 0, 1) : 0 },
     air: { sum: !on("air") ? "Off" : p.air.air > 0.1 || p.air.sparkle > 0 ? `${sdb(p.air.air)} above ${hz(p.air.freq)}${p.air.sparkle > 0 ? ` · sparkle ${Math.round(p.air.sparkle * 100)} %` : ""}` : "No air added", sub: "Open top end", act: on("air") ? clamp(Math.max(0, p.air.air) / 3 + p.air.sparkle, 0, 1) : 0 },
     punch: { sum: !on("punch") ? "Off" : p.punch.attack !== 0 || p.punch.sustain !== 0 ? `Attack ${sdb(p.punch.attack)}${p.punch.sustain ? ` · sustain ${sdb(p.punch.sustain)}` : ""}` : "Dynamics left alone", sub: "Snappier drums", act: on("punch") ? clamp(stat("punch"), 0, 1) : 0 },
@@ -284,6 +286,9 @@ function notes(p, an) {
   const T = TYPES[S.songType] ?? TYPES.custom, out = [];
   const add = (c, t) => out.push(`<li style="--c:var(${c})">${t}</li>`);
   add("--mute", `Song type: ${esc(T.name)}. ${esc(T.note)}`);
+  if (S.vocals === null && S.vocalCheck) add("--c-vocal", "Checking for vocals…");
+  else if (S.vocals === false) add("--c-vocal", `No vocals found (vocal stem ${S.vocalDb.toFixed(1)} dB under the mix). Treated as an instrumental: Vocal focus and the sibilance band are off.`);
+  else if (S.vocals === true) add("--c-vocal", `Vocals found (vocal stem ${S.vocalDb.toFixed(1)} dB under the mix).`);
   if (p.level.on && p.level.amount > 0) {
     if (an.rise > 2) add("--c-level", `Level rose ${an.rise.toFixed(1)} LU over the song. Leveler turns down parts more than ${p.level.allowance.toFixed(1)} LU above its usual level, up to ${p.level.range.toFixed(1)} dB.`);
     else add("--c-level", `Level is steady (range ${an.lra.toFixed(1)} LU). Leveler only catches parts over ${p.level.allowance.toFixed(1)} LU above the usual level.`);
@@ -323,9 +328,12 @@ function paintAll() {
   $("dial").setAttribute("aria-valuenow", S.fix);
   for (const [key] of MACROS) { $(`m-${key}`).value = S.macros[key]; $(`mv-${key}`).textContent = `${S.macros[key]} %`; }
   for (const [path, [el, d]] of knobEls) paintKnob(el, d, getP(p, path));
+  S.engaged = an ? engagedMap(p) : {};
   document.querySelectorAll("#mods .mod").forEach((card) => {
     const id = card.dataset.mod, on = id === "out" ? true : p[id].on;
     card.classList.toggle("off", !on);
+    card.classList.toggle("on", on && !!S.engaged[id]);
+    card.classList.toggle("idle", on && !S.engaged[id]);
     card.querySelector(".tog")?.setAttribute("aria-checked", String(on));
     card.querySelectorAll(".listen").forEach((b) => b.setAttribute("aria-pressed", String(S.listen === b.dataset.listen)));
     card.querySelectorAll("[data-opt]").forEach((g) => { const v = JSON.stringify(getP(p, g.dataset.opt)); g.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === v))); });
@@ -348,6 +356,46 @@ function paintAll() {
   paintReadout();
   drawSpectrum();
   drawToneMini();
+  paintLive();
+}
+
+/** Which modules actually do something on this song with these settings. */
+function engagedMap(p) {
+  const eff = p.warmth.drive * (CHAR_SCALE[p.warmth.character] ?? 0);
+  return {
+    low: p.low.on && (p.low.mono > 0.01 || p.low.boomCut > 0.1 || p.low.hp > 20),
+    tone: p.tone.on && p.tone.amount > 0 && p.tone.gains.some((g) => Math.abs(g) > 0.1),
+    mud: p.mud.on && p.mud.depth > 0.1,
+    vocal: p.vocal.on && (Math.abs(p.vocal.presence) > 0.1 || p.vocal.tail > 0.1),
+    fizz: p.fizz.on && (p.fizz.max > 0.1 || (p.fizz.band2 && p.fizz.max2 > 0.1)),
+    air: p.air.on && (Math.abs(p.air.air) > 0.1 || p.air.sparkle > 0),
+    punch: p.punch.on && (Math.abs(p.punch.attack) > 0.1 || Math.abs(p.punch.sustain) > 0.1),
+    warmth: p.warmth.on && (eff > 0 || Math.abs(p.warmth.tone) > 0.1),
+    stereo: p.stereo.on && (Math.abs(p.stereo.width - 1) > 0.01 || p.stereo.stabilize > 0.1),
+    level: p.level.on && p.level.amount > 0,
+    out: true,
+  };
+}
+
+/** Full scale (dB) of each module's live meter. */
+function meterMax(id, p) {
+  return { low: p.low.boomCut, mud: p.mud.depth, vocal: p.vocal.tail, fizz: Math.max(p.fizz.max, p.fizz.band2 ? p.fizz.max2 : 0), punch: Math.max(Math.abs(p.punch.attack), Math.abs(p.punch.sustain)), stereo: p.stereo.stabilize, level: p.level.range, out: 3 }[id] ?? 0;
+}
+
+/** While polished plays: a module lights up while it is cutting, and its meter shows how much. */
+function paintLive() {
+  const p = S.p, live = S.playing && S.ab === 1 && S.live ? S.live : null;
+  document.querySelectorAll("#mods .mod").forEach((card) => {
+    const id = card.dataset.mod, max = meterMax(id, p);
+    let v = live?.[id] ?? 0;
+    if (id === "mud" && !p.mud.dynamic && live) v = p.mud.depth; // a fixed cut is always working
+    const frac = max > 0.05 ? clamp(v / max, 0, 1) : 0;
+    const on = id === "out" || p[id].on;
+    card.classList.toggle("hot", !!live && on && !!S.engaged[id] && v > 0.3 && max > 0.05);
+    const vm = card.querySelector(".vmeter i"); if (vm) vm.style.height = `${Math.round(frac * 100)}%`;
+    const bar = card.querySelector(".bar i");
+    if (bar && live && id in live) bar.style.width = `${Math.round(frac * 100)}%`;
+  });
 }
 
 function polishedLufs() { return S.meas ? S.meas.out.lufs + (S.makeup - S.meas.makeup) : null; }
@@ -554,6 +602,7 @@ async function ensureAudio(sr) {
   await S.ctx.audioWorklet.addModule("/polish/worklet.js");
   S.node = new AudioWorkletNode(S.ctx, "polish", { numberOfInputs: 1, numberOfOutputs: 2, outputChannelCount: [2, 2], channelCount: 2, channelCountMode: "explicit", channelInterpretation: "speakers" });
   S.node.connect(S.ctx.destination, 0);
+  S.node.port.onmessage = ({ data }) => { if (data.type === "meter" && S.playing) { S.live = data.v; paintLive(); } };
   // live spectrum: the original (fed from the source) and the polished signal (worklet output 2), into a muted sink
   const mk = () => { const a = S.ctx.createAnalyser(); a.fftSize = 8192; a.smoothingTimeConstant = 0.8; a.minDecibels = -140; a.maxDecibels = 0; return a; };
   S.anO = mk(); S.anP = mk(); S.bandIdx = null;
@@ -581,7 +630,9 @@ async function openFile(file) {
     bar.style.width = "45%"; msg.textContent = "Listening to the whole song…";
     const res = await ask("analysis", { type: "load", l: new Float32Array(l), r: new Float32Array(r), sr: buf.sampleRate });
     S.buf = buf; S.offset = 0; S.name = file.name; S.peaks = peaks.map((v) => v / mx);
-    S.an = res.an;
+    S.an = res.an; S.file = file;
+    if (S.sourceAuto) { S.source = ls("source", "full"); S.sourceAuto = false; } // back to your own choice after an automatic Instrumental
+    S.vocals = null; S.vocalDb = null;
     S.over = {}; S.listen = null; S.makeup = 0; S.meas = null; S.ab = 1;
     MACROS.forEach(([k]) => (S.macros[k] = 50));
     S.auto = autoBase(S.an, S.source, S.songType);
@@ -596,9 +647,31 @@ async function openFile(file) {
     changed(false);
     drawWave();
     measure();
+    checkVocals(file);
   } catch (e) {
     prog.hidden = true;
     msg.textContent = `Couldn't open it: ${e.message || e}`;
+  }
+}
+
+/** Asks Admin whether the song has vocals (Demucs, ~15–30 s); with none, Source switches to Instrumental. */
+async function checkVocals(file) {
+  const id = ++S.vocalCheck;
+  paintAll();
+  try {
+    const res = await fetch(`/api/polish/vocals?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "x-admin-token": TOKEN }, body: file });
+    const r = await res.json();
+    if (id !== S.vocalCheck || S.file !== file) return; // a newer song took over
+    if (!res.ok) throw new Error(r.error || res.statusText);
+    if (!r.available) { S.vocalCheck = 0; paintAll(); return; }
+    S.vocals = r.hasVocals; S.vocalDb = r.vocalDb;
+    if (!r.hasVocals && (S.source === "full" || S.source === "vocals")) { S.source = "inst"; S.sourceAuto = true; S.auto = autoBase(S.an, S.source, S.songType); }
+    changed();
+    if (!r.hasVocals) toast("No vocals found: treated as an instrumental (Vocal focus off).");
+  } catch (e) {
+    if (id !== S.vocalCheck) return;
+    S.vocalCheck = 0; paintAll();
+    toast(`Couldn't check for vocals: ${esc(e.message)}`, true);
   }
 }
 
@@ -615,7 +688,7 @@ async function play() {
   src.onended = () => { if (S.src === src && S.playing) { S.playing = false; S.offset = 0; S.src = null; paintPlay(); drawWave(); drawSpectrum(); } };
   paintPlay(); loop();
 }
-function stop() { if (S.src) { S.offset = position(); S.playing = false; try { S.src.stop(); } catch {} S.src = null; } paintPlay(); drawSpectrum(); }
+function stop() { if (S.src) { S.offset = position(); S.playing = false; try { S.src.stop(); } catch {} S.src = null; } S.live = null; paintPlay(); drawSpectrum(); if (S.an) paintAll(); }
 function seek(t) { const was = S.playing; stop(); S.offset = clamp(t, 0, S.buf.duration); if (was) play(); else drawWave(); }
 function paintPlay() { $("play-ic").innerHTML = S.playing ? '<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>' : '<path d="M7 4v16l13-8z"/>'; $("play").setAttribute("aria-label", S.playing ? "Pause" : "Play"); }
 function loop() { drawWave(); if (S.playing) { drawSpectrum(); requestAnimationFrame(loop); } }
@@ -694,7 +767,7 @@ function init() {
     const ch = TYPES[S.songType].char; if (ch) { S.character = ch; save("character", ch); }
     menu.hidePopover(); stBtn.focus(); reauto();
   });
-  $("source").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; S.source = b.dataset.v; save("source", S.source); reauto(); });
+  $("source").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; S.source = b.dataset.v; S.sourceAuto = false; save("source", S.source); reauto(); });
   $("character").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; S.character = b.dataset.v; save("character", S.character); changed(); });
   $("strength").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; S.fix = Number(b.dataset.fix); save("fix", S.fix); changed(); });
   $("mode").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; S.mode = b.dataset.mode; save("mode", S.mode); if (S.mode === "simple" && S.listen) { S.listen = null; postAB(); } buildMods(); changed(false); });
