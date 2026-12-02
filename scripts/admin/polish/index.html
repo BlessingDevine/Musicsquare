@@ -22,7 +22,7 @@
   --raise:0 1px 0 rgb(255 255 255 / .8) inset, 0 0 0 1px var(--edge) inset, 0 18px 40px -18px rgb(17 18 20 / .22);
   --raise-sm:0 1px 0 rgb(255 255 255 / .8) inset, 0 0 0 1px var(--edge) inset, 0 6px 14px -8px rgb(17 18 20 / .2);
   --c-low:#17936a; --c-tone:#12937a; --c-mud:#6a4ae0; --c-vocal:#cf3d7b; --c-fizz:#d8402f; --c-air:#2a7fd6;
-  --c-punch:#d4700f; --c-warmth:#b37f0c; --c-stereo:#0f8fa3; --c-level:#4a5ad8; --c-out:#2a2c30;
+  --c-punch:#d4700f; --c-warmth:#b37f0c; --c-stereo:#0f8fa3; --c-level:#4a5ad8; --c-out:#2a2c30; --c-clip:#a23bb8;
   --grid:rgb(17 18 20 / .07); --trace-orig:#8b9098; --wave-off:rgb(17 18 20 / .16); --track:rgb(17 18 20 / .12);
   --sans:"Geist",-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
   --mono:"Geist Mono",ui-monospace,Menlo,monospace;
@@ -38,7 +38,7 @@
   --raise:0 1px 0 rgb(255 255 255 / .06) inset, 0 0 0 1px var(--edge) inset, 0 18px 40px -18px rgb(0 0 0 / .7);
   --raise-sm:0 1px 0 rgb(255 255 255 / .05) inset, 0 0 0 1px var(--edge) inset, 0 6px 14px -8px rgb(0 0 0 / .6);
   --c-low:#3fcf9a; --c-tone:#6fe3c1; --c-mud:#9b7bff; --c-vocal:#ff79b0; --c-fizz:#ff5d4d; --c-air:#6cb8ff;
-  --c-punch:#ff9a3d; --c-warmth:#f2b33d; --c-stereo:#3fd0e0; --c-level:#7b8cff; --c-out:#e6e8eb;
+  --c-punch:#ff9a3d; --c-warmth:#f2b33d; --c-stereo:#3fd0e0; --c-level:#7b8cff; --c-out:#e6e8eb; --c-clip:#d98df0;
   --grid:rgb(255 255 255 / .06); --trace-orig:#8a9099; --wave-off:rgb(255 255 255 / .16); --track:rgb(255 255 255 / .12);
   color-scheme:dark}}
 *{box-sizing:border-box}
@@ -197,6 +197,16 @@ svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .vmeter{position:absolute;right:6px;top:46px;bottom:16px;width:3px;border-radius:2px;background:var(--line);overflow:hidden}
 .vmeter i{position:absolute;left:0;right:0;top:0;height:0;background:var(--c);transition:height .08s linear}
 .mod.off .vmeter{visibility:hidden}
+/* the loudness meter in the Output card: original and polished against the target line */
+.lufs{display:grid;gap:6px;margin-top:10px}
+.lrow{display:grid;grid-template-columns:26px minmax(0,1fr) 40px;align-items:center;gap:8px;font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;color:var(--mute)}
+.ltrack{position:relative;height:7px;border-radius:4px;background:var(--track)}
+.ltrack i{position:absolute;left:0;top:0;bottom:0;width:0;border-radius:4px;background:var(--trace-orig);transition:width .12s linear}
+#lufs-out{background:var(--lime-line)}
+.ltrack u{position:absolute;top:-2px;bottom:-2px;width:2px;margin-left:-1px;border-radius:1px;background:var(--ink);transition:left .08s linear}
+.ltrack .ltarget{position:absolute;top:-4px;bottom:-4px;width:0;border-left:1.5px dashed var(--ink-2)}
+.lnum{text-align:right;color:var(--ink);font-size:11.5px;letter-spacing:0}
+.lcap{font-size:11px;color:var(--faint)}
 .knobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(60px,1fr));gap:10px 6px;margin-top:12px}
 .knob{display:flex;flex-direction:column;align-items:center;gap:1px;user-select:none;-webkit-user-select:none;touch-action:none;outline:none}
 .knob svg{width:44px;height:44px;cursor:ns-resize}
@@ -348,7 +358,8 @@ kbd{font-family:var(--mono);font-size:11px;color:var(--mute);background:var(--gl
     <li>It only ever cuts the top end on its own, and it holds its low-end cuts back on a song that is full and warm by design. Pick the <b>Song type</b> so it knows what's intended.</li>
     <li><b>Pro</b> opens every control. A knob you turn stays yours until <b>Reset to auto</b>. Double-click a knob to send it back to auto.</li>
     <li><b>Listen</b> on a module plays only what that module works on.</li>
-    <li>The level is matched to the original where there's room. A master that is already at full level comes out a little quieter instead of being squeezed through the limiter; <b>Fair compare</b> still plays both equally loud and draws both curves that way, and mastering sets the final loudness. The ceiling is −1 dBTP.</li>
+    <li><b>De-clip</b> rebuilds flat tops, where the loudest samples were cut off. It only acts when it finds that wall of clipped peaks; a song without one is left alone.</li>
+    <li><b>Loudness:</b> a song that comes in louder than <b>−14 LUFS</b> goes out at −14 (it is never turned up). The <b>Output</b> card shows both on its meter, live while it plays; <b>Fair compare</b> still plays both equally loud and draws both curves that way. Pro → Output changes the target, or matches the original instead. The ceiling is −1 dBTP.</li>
     <li><b>Change</b>, under the spectrum, is how far the sound moved on average at equal loudness. Under 0.5 dB is a light touch; over 1.5 dB is a lot.</li>
   </ul>
   <p>Keys, wherever you last clicked: <kbd>Space</kbd> play · <kbd>B</kbd> original / polished · <kbd>←</kbd> <kbd>→</kbd> 5 seconds</p>

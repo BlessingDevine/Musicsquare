@@ -1,16 +1,15 @@
 // Squaredrum Polish: the offline side. Keeps the song here, listens to the whole thing once (analyse), and renders
 // the chain over all of it to measure the result or to export it. Started by app.js as a module worker.
-import { Biquad, Chain, DB, Env, restrain, TONE_BANDS, withTopTrim } from "./dsp.js";
+import { Biquad, Chain, DB, Env, kWeight, restrain, TONE_BANDS, withTopTrim } from "./dsp.js";
 
-let L = null, R = null, SR = 48000, AN = null, BANDS = null, makeupEst = 0; // BANDS: the original's band energies over time (see moved())
+let L = null, R = null, SR = 48000, AN = null, BANDS = null, makeupEst = null; // makeupEst: the output gain the last measure settled on (null: none yet) // BANDS: the original's band energies over time (see moved())
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
 // ---------- measurements ----------
 
 /** BS.1770 integrated loudness (LUFS) + 3 s short-term series (1 s hop). */
 function loudness(l, r, sr) {
-  const ks = [new Biquad().set("highshelf", 1681, 0.707, 4, sr), new Biquad().set("highshelf", 1681, 0.707, 4, sr)];
-  const kh = [new Biquad().set("hp", 38, 0.5, 0, sr), new Biquad().set("hp", 38, 0.5, 0, sr)];
+  const [ksL, khL] = kWeight(sr), [ksR, khR] = kWeight(sr), ks = [ksL, ksR], kh = [khL, khR]; // the standard's own filters, as ffmpeg builds them
   const hop = Math.round(sr * 0.1), nb = Math.floor(l.length / hop);
   const e = new Float64Array(nb); // energy per 100 ms
   for (let b = 0, i = 0; b < nb; b++) {
@@ -135,6 +134,53 @@ function moved(a, b, shift) {
   return used ? sum / used : 0;
 }
 
+/** Is the song clipped? Looks at how its loudest samples pile up: counts per 0.1 dB step under the highest sample.
+ *  Music that was never clipped thins out smoothly toward its peak. A clip (or a hard limiter) leaves a wall: a step
+ *  that holds at least 40 samples per million (and 150 in all) and 2.5 times the step above it. On an untouched WAV the
+ *  wall is the very top step and razor-sharp; MP3 encoding and resampling blur it and push a few samples over (wall
+ *  0.1–0.5 dB under the peak on 14 of 21 catalogue songs, 2026-12-02; the other 7 had none and are left alone).
+ *  A pile-up alone can be innocent (the same drum sample hitting the same level every beat), so the wall only counts
+ *  if the tops there really are flat: at least 8 a minute that go steep in, flat on top, steep out (flatTops).
+ *  → peak (dBFS), level (the wall, dBFS), depth (dB under the peak where de-clip should start: just inside the wall). */
+function wall(l, r, sr) {
+  let pk = 0;
+  for (const x of [l, r]) for (let i = 0; i < x.length; i++) { const a = x[i] < 0 ? -x[i] : x[i]; if (a > pk) pk = a; }
+  const none = { found: false, peak: DB(pk), level: DB(pk), depth: 0, sharp: false, density: 0, flat: 0 };
+  if (!(pk > 1e-4)) return none;
+  const H = new Float64Array(16), lo = pk * 0.832; // the top 1.6 dB
+  for (const x of [l, r]) for (let i = 0; i < x.length; i++) { const a = x[i] < 0 ? -x[i] : x[i]; if (a > lo) { const k = Math.floor(-200 * Math.log10(a / pk)); if (k < 16) H[k]++; } }
+  const per = (2 * l.length) / 1e6;
+  for (let k = 0; k < 12; k++) {
+    const d = H[k] / per, above = k ? H[k - 1] / per : 0;
+    if (d >= 40 && H[k] >= 150 && d >= 2.5 * above) {
+      const sharp = k === 0 && H[1] < 0.5 * H[0]; // razor-flat tops: start right at them; blurred: a quarter dB inside the wall
+      const depth = Math.round((k * 0.1 + (sharp ? 0.05 : 0.25)) * 100) / 100, flat = flatTops(l, r, pk * 10 ** (-depth / 20)) / (l.length / sr / 60);
+      return flat >= 8 ? { found: true, peak: DB(pk), level: DB(pk) - k * 0.1, depth, sharp, density: d, flat } : { ...none, density: d, flat };
+    }
+    if (d >= 40) break; // the pile-up grows gradually: no wall
+  }
+  return none;
+}
+/** Flat tops at or above T: runs of 3+ samples (one stray sample under T allowed) whose way in and way out are at
+ *  least 3 times steeper than the movement on top. The crest of an unclipped wave scores about 2, whatever its pitch. */
+function flatTops(l, r, T) {
+  let count = 0;
+  for (const x of [l, r]) {
+    const n = x.length;
+    for (let i = 3; i < n - 3; i++) {
+      if (!(x[i] >= T || -x[i] >= T)) continue;
+      const sg = x[i] > 0 ? 1 : -1, s = i; let last = i, e = i + 1;
+      while (e < n - 3 && e - last <= 1) { if (x[e] * sg >= T) last = e; e++; }
+      e = last + 1; i = e;
+      if (e - s < 3) continue;
+      const into = (x[s - 1] - x[s - 3]) * sg, out = (x[e] - x[e + 2]) * sg;
+      let inner = 0; for (let k = s; k < e - 1; k++) inner += Math.abs(x[k + 1] - x[k]);
+      if (Math.min(into, out) / 2 >= 3 * (inner / (e - s - 1)) && Math.min(into, out) > 0) count++;
+    }
+  }
+  return count;
+}
+
 const pct = (arr, q) => { if (!arr.length) return -100; const a = Float32Array.from(arr).sort(); return a[Math.min(a.length - 1, Math.max(0, Math.floor(q * (a.length - 1))))]; };
 
 /** dB envelope of a band on the mid, sampled every 64 samples (the same detector the chain uses). */
@@ -242,6 +288,7 @@ function analyse(l, r, sr) {
     sr, dur, lufs: loud.integrated, tp, corr, lra, rise, st: loud.st,
     spec: { f: SPEC_F, mid: spec.mid, side: spec.side, fit, target: T },
     mud, boom, sub, presence, air, harsh, tone, lowSide, hiSide, tail, jitter, crest, fizz, fizz2,
+    clip: wall(l, r, sr),
   };
 }
 
@@ -296,17 +343,20 @@ function topExcess(m) {
 onmessage = ({ data }) => {
   try {
     if (data.type === "load") {
-      L = data.l; R = data.r; SR = data.sr; makeupEst = 0;
+      L = data.l; R = data.r; SR = data.sr; makeupEst = null;
       AN = analyse(L, R, SR);
       postMessage({ type: "analysis", an: AN });
     } else if (data.type === "measure") {
       // Render, measure, then set what only a measurement can give:
-      //  · the level match: as loud as the original (plus your Output gain) — but never by leaning on the limiter;
+      //  · the level: down to the target loudness if the song is louder (never up), or as loud as the original
+      //    (plus your Output gain) — but never by leaning on the limiter;
       //  · the top trim: each top band back where the original had it, at equal loudness;
       //  · once per song (data.budget): the restraint, if the low-end cuts would take more than the budget out of it.
       // Repeat until nothing moves; usually two renders.
       const match = data.p.out.match && !data.p.listen, full = data.p.out.match === "full", calm = data.calm ?? 0;
-      let p = data.p, restraint = 1, mk = match ? makeupEst : 0, trim = clamp(Number(data.trim) || 0, -4, 0), res, m, passes = 0, capped = false, loss = 0;
+      // down: how far under the original the result should land. To the target: a louder song comes down to it; a quieter one stays.
+      const down = data.p.out.match === "target" ? Math.max(0, AN.lufs - (data.p.out.target ?? -14)) : 0;
+      let p = data.p, restraint = 1, mk = match ? makeupEst ?? -down : 0, trim = clamp(Number(data.trim) || 0, -4, 0), res, m, passes = 0, capped = false, loss = 0;
       // one dB of shelf moves the top slices by about 0.6 dB at equal loudness: its own reach (~0.95) less the loudness it
       // takes out, which level-matching gives back to every band (measured on 8 songs: 0.57–0.62)
       const canTrim = p.tone.on, REACH = 0.6, nextTrim = (m, scale = 1) => { const over = Math.max(...topExcess(m)) * scale + calm; return Math.abs(over) < 0.15 ? trim : clamp(trim - over / REACH, -4, 0); }, BASE = [0, 0.55, 0.85, 0.95], SPAN = [0.55, 0.3, 0.1, 0.05];
@@ -318,16 +368,17 @@ onmessage = ({ data }) => {
         // level the peaks have nowhere to go, so the polished song stays a little quieter instead of being squeezed.
         const st = res.stats, allow = st.n * 1e-4; let top = st.pkHist.length - 1;
         for (let acc = 0; top > 0; top--) { acc += st.pkHist[top]; if (acc > allow) break; }
-        const ceilDet = 10 ** ((p.out.ceiling - 0.25) / 20), mkLoud = mk + (AN.lufs + p.out.gain - m.lufs), mkHead = mk + p.out.gain + DB(ceilDet / ((top + 1) / 512));
-        loss = mkLoud; // dB of loudness the processing took out
+        const ceilDet = 10 ** ((p.out.ceiling - 0.25) / 20), mkHead = mk + p.out.gain + DB(ceilDet / ((top + 1) / 512));
+        loss = mk + (AN.lufs + p.out.gain - m.lufs); // dB of loudness the processing took out
+        const mkLoud = loss - down;                  // the gain that lands on the level asked for
         if (pass === 0 && data.budget > 0 && loss > data.budget + 0.15) { // too heavy for a polish: hold the low-end cuts back and go again
           restraint = clamp(data.budget / loss, 0.3, 1);
           p = restrain(structuredClone(data.p), restraint, data.locked ?? {});
-          mk = match ? clamp(Math.min(loss * restraint, full ? 99 : mkHead), -12, 9) : 0;
+          mk = match ? clamp(Math.min(loss * restraint - down, full ? 99 : mkHead), -30, 9) : 0;
           if (canTrim) trim = nextTrim(m, restraint);
           continue;
         }
-        const mkNext = match ? clamp(full ? mkLoud : Math.min(mkLoud, mkHead), -12, 9) : 0;
+        const mkNext = match ? clamp(full ? mkLoud : Math.min(mkLoud, mkHead), -30, 9) : 0;
         capped = match && !full && mkHead < mkLoud - 0.2;
         const next = canTrim ? nextTrim(m) : trim; // calm: Clean up above 50 % asks for the top that far under the original
         const moved = Math.abs(next - trim);
@@ -335,10 +386,10 @@ onmessage = ({ data }) => {
         mk = mkNext; trim = next;
       }
       const { pkHist, ...stats } = res.stats; // (the histogram stays here)
-      postMessage({ type: "measured", id: data.id, makeup: mk, next: makeupEst, trim, passes, capped, restraint, loss, out: { lufs: m.lufs, mid: m.mid, corr: m.corr, change: m.change, tp: truePeak(res.oL, res.oR), top: topExcess(m) }, stats });
+      postMessage({ type: "measured", id: data.id, makeup: mk, next: makeupEst, trim, passes, capped, restraint, loss, aim: AN.lufs - down + p.out.gain, out: { lufs: m.lufs, mid: m.mid, corr: m.corr, change: m.change, tp: truePeak(res.oL, res.oR), top: topExcess(m) }, stats });
     } else if (data.type === "export") {
       const p = structuredClone(data.p); p.listen = null;
-      const { oL, oR } = render(p, { makeup: p.out.match ? makeupEst : 0, collect: false, progress: (f) => postMessage({ type: "progress", id: data.id, f }) });
+      const { oL, oR } = render(p, { makeup: p.out.match ? makeupEst ?? 0 : 0, collect: false, progress: (f) => postMessage({ type: "progress", id: data.id, f }) });
       const tp = truePeak(oL, oR), lufs = loudness(oL, oR, SR).integrated;
       postMessage({ type: "exported", id: data.id, l: oL, r: oR, sr: SR, tp, lufs }, [oL.buffer, oR.buffer]);
     }

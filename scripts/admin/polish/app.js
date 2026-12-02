@@ -72,6 +72,8 @@ const cssCache = new Map();
 /** Turns the analysis into "as found" settings (what Balanced 70 % with macros at 50 % applies). */
 function autoBase(an, source, typeId) {
   const T = TYPES[typeId] ?? TYPES.custom, p = defaultParams();
+  // de-clip: the worker found where the loudest samples pile up against a wall (an.clip). No wall: nothing to rebuild.
+  p.declip.peak = an.clip.peak; p.declip.depth = an.clip.found ? an.clip.depth : 0;
   // low tighten
   p.low.hp = an.sub > -8 ? 32 : 25;
   p.low.monoBelow = T.monoBelow ?? 120;
@@ -170,8 +172,10 @@ const kn = (path, label, min, max, fmt, o = {}) => ({ path, label, min, max, fmt
 const F = {
   hz, db: (v) => sdb(v), dbu: (v) => `${v.toFixed(1)} dB`, pct: (v) => `${Math.round(v * 100)} %`, ms: (v) => `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`,
   q: (v) => v.toFixed(2), lu: (v) => `${v.toFixed(1)} LU`, x: (v) => v.toFixed(2), tp: (v) => `${v.toFixed(1)} dBTP`,
+  reach: (v) => `${v.toFixed(2)} dB`, lufs: (v) => `${num(v)} LUFS`,
 };
 const MODS = [
+  { id: "declip", name: "De-clip", c: "--c-clip", listen: "declip", knobs: [kn("declip.depth", "Reach", 0, 3, "reach"), kn("declip.amount", "Amount", 0, 1, "pct")] },
   { id: "low", name: "Low tighten", c: "--c-low", listen: "low", knobs: [
       kn("low.hp", "HP sub", 15, 120, "hz", { log: true }), kn("low.monoBelow", "Mono below", 60, 250, "hz", { log: true }), kn("low.mono", "Mono", 0, 1, "pct"),
       kn("low.boomCut", "Boom cut", 0, 8, "dbu"), kn("low.boomFreq", "Boom freq", 40, 140, "hz", { log: true }), kn("low.boomThresh", "Boom thresh", -50, 0, "dbu")],
@@ -195,12 +199,12 @@ const MODS = [
   { id: "stereo", name: "Stereo", c: "--c-stereo", knobs: [
       kn("stereo.width", "Width", 0, 2, "pct"), kn("stereo.stabilize", "Stabilise", 0, 6, "dbu"), kn("stereo.from", "From", 500, 8000, "hz", { log: true }), kn("stereo.thresh", "Thresh", 0, 6, "dbu")] },
   { id: "level", name: "Leveler", c: "--c-level", knobs: [kn("level.allowance", "Allowance", 0.5, 6, "lu"), kn("level.amount", "Amount", 0, 1, "pct"), kn("level.range", "Range", 0, 8, "dbu")] },
-  { id: "out", name: "Output", c: "--c-out", noToggle: true, knobs: [kn("out.gain", "Output", -12, 12, "db"), kn("out.mix", "Dry/Wet", 0, 1, "pct"), kn("out.ceiling", "Ceiling", -3, 0, "tp")],
-    opts: [{ path: "out.match", items: [[true, "Match, no squeeze"], ["full", "Match fully"], [false, "No match"]] }] },
+  { id: "out", name: "Output", c: "--c-out", noToggle: true, knobs: [kn("out.target", "Target", -20, -8, "lufs", { dimIf: (p) => p.out.match !== "target" }), kn("out.gain", "Output", -12, 12, "db"), kn("out.mix", "Dry/Wet", 0, 1, "pct"), kn("out.ceiling", "Ceiling", -3, 0, "tp")],
+    opts: [{ path: "out.match", items: [["target", "To target"], [true, "Match original"], ["full", "Match fully"], [false, "No match"]] }] },
 ];
 
 const norm = (d, v) => (d.log ? Math.log(v / d.min) / Math.log(d.max / d.min) : (v - d.min) / (d.max - d.min));
-const denorm = (d, n) => { n = clamp(n, 0, 1); const v = d.log ? d.min * Math.pow(d.max / d.min, n) : d.min + n * (d.max - d.min); return d.fmt === "hz" ? Math.round(v) : Math.round(v * 100) / 100; };
+const denorm = (d, n) => { n = clamp(n, 0, 1); const v = d.log ? d.min * Math.pow(d.max / d.min, n) : d.min + n * (d.max - d.min); return d.fmt === "hz" ? Math.round(v) : d.fmt === "lufs" ? Math.round(v * 10) / 10 : Math.round(v * 100) / 100; };
 const arcPath = (a0, a1, r = 17, c = 22) => {
   const pt = (a) => [c + r * Math.sin(a), c - r * Math.cos(a)];
   const [x0, y0] = pt(a0), [x1, y1] = pt(a1);
@@ -209,7 +213,12 @@ const arcPath = (a0, a1, r = 17, c = 22) => {
 const A0 = (-135 * Math.PI) / 180, A1 = (135 * Math.PI) / 180;
 
 const knobEls = new Map();
-const LISTEN_OF = { low: "low", mud: "mud", vocal: "vocal", fizz: "fizz", fizz2: "fizz" }; // which module each Listen belongs to
+// the loudness meter in the Output card: original and polished, against the target
+const LUFS_HTML = `<div class="lufs" id="lufs" role="img" aria-label="Loudness of the original and the polished song">
+  <div class="lrow"><span class="lk">IN</span><div class="ltrack"><i id="lufs-in"></i><u id="lufs-in-m" hidden></u><b class="ltarget" hidden></b></div><span class="lnum num" id="lufs-in-n">—</span></div>
+  <div class="lrow"><span class="lk">OUT</span><div class="ltrack"><i id="lufs-out"></i><u id="lufs-out-m" hidden></u><b class="ltarget" hidden></b></div><span class="lnum num" id="lufs-out-n">—</span></div>
+  <div class="lcap" id="lufs-cap">LUFS</div></div>`;
+const LISTEN_OF = { declip: "declip", low: "low", mud: "mud", vocal: "vocal", fizz: "fizz", fizz2: "fizz" }; // which module each Listen belongs to
 function knobHTML(d) {
   return `<div class="knob" data-path="${d.path}" role="slider" tabindex="0" aria-label="${esc(d.label)}" aria-valuemin="${d.min}" aria-valuemax="${d.max}">
     <svg viewBox="0 0 44 44" aria-hidden="true"><path class="track" d="${arcPath(A0, A1)}" stroke-width="3.5" fill="none" stroke-linecap="round"/>
@@ -254,10 +263,11 @@ function buildMods() {
       ${m.listen && pro ? `<button type="button" class="listen" data-listen="${m.listen}" aria-pressed="false">Listen${m.listen2 ? " 1" : ""}</button>` : ""}
       ${m.listen2 && pro ? `<button type="button" class="listen" data-listen="${m.listen2}" aria-pressed="false">2</button>` : ""}
       ${m.noToggle ? "" : `<button type="button" class="tog" role="switch" data-on="${m.id}" aria-checked="true" aria-label="${esc(m.name)} on"></button>`}</h3>`;
-    if (!pro) return `<article class="panel mod" data-mod="${m.id}" style="--c:var(${m.c})">${head}<div class="body"><div class="sum"></div><div class="sub2"></div><div class="bar"><i></i></div></div></article>`;
+    if (!pro) return `<article class="panel mod" data-mod="${m.id}" style="--c:var(${m.c})">${head}<div class="body"><div class="sum"></div><div class="sub2"></div>${m.id === "out" ? LUFS_HTML : `<div class="bar"><i></i></div>`}</div></article>`;
     const opts = (m.opts ?? []).map((o) => `<div class="seg" role="group" data-opt="${o.path}">${o.items.map(([v, t]) => `<button type="button" data-v='${JSON.stringify(v)}'>${esc(t)}</button>`).join("")}</div>`).join("");
-    const vm = ["low", "mud", "vocal", "fizz", "punch", "stereo", "level", "out"].includes(m.id) ? `<div class="vmeter" aria-hidden="true"><i></i></div>` : "";
+    const vm = ["declip", "low", "mud", "vocal", "fizz", "punch", "stereo", "level", "out"].includes(m.id) ? `<div class="vmeter" aria-hidden="true"><i></i></div>` : "";
     return `<article class="panel mod" data-mod="${m.id}" style="--c:var(${m.c})">${head}${vm}<div class="body">
+      ${m.id === "out" ? LUFS_HTML : ""}
       ${m.mini ? `<canvas class="mini" id="tone-mini" aria-hidden="true"></canvas>` : ""}
       <div class="knobs">${m.knobs.map(knobHTML).join("")}</div>
       ${opts || m.effective ? `<div class="opts">${opts}${m.effective ? `<span class="note" id="warm-eff"></span>` : ""}</div>` : ""}
@@ -295,7 +305,11 @@ function toneText(p) {
 function summaries(p) {
   const on = (m) => p[m].on;
   const eff = p.warmth.drive * (CHAR_SCALE[p.warmth.character] ?? 0);
+  const clip = S.an.clip, st = S.meas?.stats, tops = st ? st.declip / (S.an.dur / 60) : 0; // flat tops rebuilt a minute
+  const tgt = p.out.match === "target", loud = S.an.lufs > p.out.target + 0.05;
   return {
+    declip: { sum: !on("declip") || p.declip.amount === 0 ? "Off" : !clip.found && p.declip.depth < 0.01 ? "No clipped peaks found" : !st ? "Rebuilds clipped peaks" : st.declip ? `${Math.round(tops)} flat tops a minute rebuilt, up to +${st.declipMax.toFixed(1)} dB` : "No flat tops at this reach",
+      sub: "Clipped peaks rebuilt", act: on("declip") ? clamp(tops / 200, 0, 1) : 0 },
     low: { sum: on("low") ? `Mono ${Math.round(p.low.mono * 100)} % below ${p.low.monoBelow} Hz${p.low.boomCut > 0.1 ? ` · boom −${p.low.boomCut.toFixed(1)} dB` : ""}` : "Off", sub: "Tighter, mono low end", act: on("low") ? clamp(p.low.mono * 0.4 + stat("boom") / 2, 0, 1) : 0 },
     tone: { sum: on("tone") ? toneText(p) : "Off", sub: "Balanced tone overall", act: on("tone") ? clamp((p.tone.gains.reduce((a, g) => a + Math.abs(g), 0) * p.tone.amount) / 6, 0, 1) : 0 },
     mud: { sum: !on("mud") ? "Off" : p.mud.depth > 0.1 ? `Up to −${p.mud.depth.toFixed(1)} dB at ${hz(p.mud.freq)}` : "No mud problem found", sub: "Less boxy low mids", act: on("mud") ? clamp(stat("mud") / 1.5, 0, 1) : 0 },
@@ -306,7 +320,7 @@ function summaries(p) {
     warmth: { sum: !on("warmth") ? "Off" : eff > 0 ? `${p.warmth.character[0].toUpperCase() + p.warmth.character.slice(1)} · ${Math.round(eff * 100)} % effective` : "Clean: no saturation", sub: "Saturation", act: on("warmth") ? clamp(eff * 3, 0, 1) : 0 },
     stereo: { sum: !on("stereo") ? "Off" : `Width ${Math.round(p.stereo.width * 100)} %${p.stereo.stabilize > 0.1 ? ` · steadied ${p.stereo.stabilize.toFixed(1)} dB` : ""}`, sub: "Steadier stereo", act: on("stereo") ? clamp(Math.abs(p.stereo.width - 1) * 3 + stat("stab"), 0, 1) : 0 },
     level: { sum: !on("level") || p.level.amount === 0 ? "Off" : `Turns down parts ${p.level.allowance.toFixed(1)} LU over the usual level`, sub: S.meas ? `At most ${cutDb(S.meas.stats.levMax)} · steady level` : "Steady level", act: on("level") ? clamp(stat("lev"), 0, 1) : 0 },
-    out: { sum: `${!p.out.match ? "No level match" : S.meas?.capped ? "Kept under the ceiling, a little quieter" : p.out.match === "full" ? "Level matched fully" : "Level matched"} · ceiling ${num(p.out.ceiling)} dBTP`, sub: S.meas ? `Limiter at most ${cutDb(S.meas.stats.limMax)}` : "", act: clamp(stat("lim") * 2, 0, 1) },
+    out: { sum: `${!p.out.match ? "Level left alone" : tgt && !loud ? `Already under ${num(p.out.target)} LUFS: level kept` : S.meas?.capped ? "Kept under the ceiling, a little quieter" : tgt ? `Turned down to ${num(p.out.target)} LUFS` : p.out.match === "full" ? "Level matched fully" : "Level matched"} · ceiling ${num(p.out.ceiling)} dBTP`, sub: S.meas ? `Limiter at most ${cutDb(S.meas.stats.limMax)}` : "", act: clamp(stat("lim") * 2, 0, 1) },
   };
 }
 
@@ -326,6 +340,12 @@ function notes(p, an) {
     // a voice under about −7 dB with no word check behind it: a bright lead instrument (violin, duduk) can read the same
     const doubt = S.vocalClose ? " It was a close call: if this is an instrumental, set Source to Instrumental." : S.vocalHow !== "words" && S.vocalDb < -7 ? " A lead instrument can sound like one: if this is an instrumental, set Source to Instrumental." : "";
     add("--c-vocal", `${S.vocalHow === "words" ? `Vocals found: a quiet voice (${under}) with words in it.` : `Vocals found (the voice sits ${under}).`}${doubt}`);
+  }
+  if (p.declip.on && p.declip.amount > 0) {
+    const st = S.meas?.stats, did = st && st.declip ? ` ${Math.round(st.declip / (an.dur / 60))} flat tops a minute rebuilt, up to +${st.declipMax.toFixed(1)} dB.` : "";
+    if (an.clip.found) add("--c-clip", `Clipped peaks: the loudest samples pile up against a wall at ${num(an.clip.level)} dBFS${an.clip.sharp ? "" : ", blurred the way MP3 leaves them"}.${did || " De-clip rebuilds the flat tops."}`);
+    else if (p.declip.depth >= 0.01) add("--c-clip", `No wall of clipped peaks was found, but De-clip is set to reach ${p.declip.depth.toFixed(2)} dB under the peak.${did}`);
+    else add("--c-clip", "No clipped peaks found: the loudest samples thin out smoothly toward the peak, so De-clip has nothing to rebuild.");
   }
   if (p.level.on && p.level.amount > 0) {
     if (an.rise > 2) add("--c-level", `Level rose ${an.rise.toFixed(1)} LU over the song. Leveler turns down parts more than ${p.level.allowance.toFixed(1)} LU above its usual level, up to ${p.level.range.toFixed(1)} dB.`);
@@ -349,9 +369,13 @@ function notes(p, an) {
   if (p.tone.on && p.tone.amount > 0) add("--mute", "Nothing above 1.2 kHz is boosted automatically: the top only gets cleaned. Raise Clarity for more air and presence, lower it for less.");
   if (p.stereo.on && Math.abs(p.stereo.width - 1) > 0.02) add("--c-stereo", `Stereo width ${Math.round(p.stereo.width * 100)} % above ${hz(p.stereo.from)}.`);
   if (p.stereo.on && p.stereo.stabilize > 0.1) add("--c-stereo", `Stereo jumps around up top. Steadied up to ${p.stereo.stabilize.toFixed(1)} dB.`);
-  const quieter = S.meas ? an.lufs + p.out.gain - polishedLufs() : 0;
+  const quieter = S.meas ? (S.meas.aim ?? an.lufs + p.out.gain) - polishedLufs() : 0;
+  if (p.out.match === "target" && S.meas && !S.listen) {
+    if (an.lufs > p.out.target + 0.05) add("--c-out", `Loudness: it comes in at ${num(an.lufs)} LUFS and goes out at ${num(polishedLufs())} LUFS: turned down to the ${num(p.out.target)} LUFS target (it is never turned up).`);
+    else add("--c-out", `Loudness: it comes in at ${num(an.lufs)} LUFS, already at or under the ${num(p.out.target)} LUFS target, so the level is kept.`);
+  }
   if (S.meas?.capped && quieter > 0.3) add("--c-out", `This master is already at full level (peaks at ${an.tp > 0 ? "+" : ""}${num(an.tp)} dBTP), so the polished song comes out ${quieter.toFixed(1)} dB quieter instead of being squeezed through the limiter. Fair compare still plays both equally loud, and mastering sets the final loudness.`);
-  else if (an.tp > -1) add("--c-out", `Original peaks at ${an.tp > 0 ? "+" : ""}${num(an.tp)} dBTP. The ceiling holds the result at ${num(p.out.ceiling)} dBTP.`);
+  else if (an.tp > -1 && p.out.match !== "target") add("--c-out", `Original peaks at ${an.tp > 0 ? "+" : ""}${num(an.tp)} dBTP. The ceiling holds the result at ${num(p.out.ceiling)} dBTP.`);
   return out.join("");
 }
 
@@ -391,13 +415,14 @@ function paintAll() {
   document.querySelectorAll("#mods.simple .mod").forEach((card) => {
     const s = sums[card.dataset.mod];
     card.querySelector(".sum").textContent = s.sum; card.querySelector(".sub2").textContent = s.sub;
-    card.querySelector(".bar i").style.width = `${Math.round(s.act * 100)}%`;
+    const bar = card.querySelector(".bar i"); if (bar) bar.style.width = `${Math.round(s.act * 100)}%`;
   });
   const eff = $("warm-eff");
   if (eff) eff.textContent = `${S.character.toUpperCase()} · ${Math.round(p.warmth.drive * (CHAR_SCALE[S.character] ?? 0) * 100)} % effective`;
   const on = $("out-note");
-  if (on) on.textContent = `Level match ${sdb(S.makeup)} · look-ahead 3 ms`;
+  if (on) on.textContent = `Gain on the way out ${sdb(S.makeup)}`;
   paintReadout();
+  paintLufs();
   drawSpectrum();
   drawToneMini();
   paintLive();
@@ -407,6 +432,7 @@ function paintAll() {
 function engagedMap(p) {
   const eff = p.warmth.drive * (CHAR_SCALE[p.warmth.character] ?? 0);
   return {
+    declip: p.declip.on && p.declip.amount > 0 && (S.an.clip.found || p.declip.depth >= 0.01),
     low: p.low.on && (p.low.mono > 0.01 || p.low.boomCut > 0.1 || p.low.hp > 20),
     tone: p.tone.on && ((p.tone.amount > 0 && p.tone.gains.some((g) => Math.abs(g) > 0.1)) || (p.tone.top ?? 0) < -0.1),
     mud: p.mud.on && p.mud.depth > 0.1,
@@ -423,7 +449,7 @@ function engagedMap(p) {
 
 /** Full scale (dB) of each module's live meter. */
 function meterMax(id, p) {
-  return { low: p.low.boomCut, mud: p.mud.depth, vocal: p.vocal.tail, fizz: Math.max(p.fizz.max, p.fizz.band2 ? p.fizz.max2 : 0), punch: Math.max(Math.abs(p.punch.attack), Math.abs(p.punch.sustain)), stereo: p.stereo.stabilize, level: p.level.range, out: 3 }[id] ?? 0;
+  return { declip: 3, low: p.low.boomCut, mud: p.mud.depth, vocal: p.vocal.tail, fizz: Math.max(p.fizz.max, p.fizz.band2 ? p.fizz.max2 : 0), punch: Math.max(Math.abs(p.punch.attack), Math.abs(p.punch.sustain)), stereo: p.stereo.stabilize, level: p.level.range, out: 3 }[id] ?? 0;
 }
 
 /** While polished plays: a module lights up while it is cutting, and its meter shows how much. */
@@ -442,7 +468,31 @@ function paintLive() {
   });
 }
 
+/** The loudness meter in the Output card. Playing: the last 3 seconds (bar) and the last 0.4 s (tick), original and polished.
+ *  Paused: the whole-song figures. The line is the target. */
+const LU_LO = -30, LU_HI = -4, luPos = (v) => clamp((v - LU_LO) / (LU_HI - LU_LO), 0, 1) * 100;
+function paintLufs() {
+  const box = $("lufs"); if (!box || !S.an) return;
+  const p = S.p, pol = polishedLufs(), live = S.playing && S.loud && S.loud.outS > -99 ? S.loud : null;
+  const row = (k, st, mo) => {
+    $(`lufs-${k}`).style.width = `${st === null ? 0 : luPos(st)}%`;
+    const tick = $(`lufs-${k}-m`); tick.hidden = mo === null; if (mo !== null) tick.style.left = `${luPos(mo)}%`;
+    $(`lufs-${k}-n`).textContent = st === null ? "—" : num(st);
+  };
+  row("in", live ? live.inS : S.an.lufs, live ? live.inM : null);
+  row("out", live ? live.outS : pol, live ? live.outM : null);
+  box.querySelectorAll(".ltarget").forEach((t) => { t.hidden = p.out.match !== "target"; t.style.left = `${luPos(p.out.target)}%`; });
+  $("lufs-cap").textContent = `LUFS, ${live ? "the last 3 s" : "whole song"}${p.out.match === "target" ? ` · line = ${num(p.out.target)}` : ""}`;
+}
+
 function polishedLufs() { return S.meas ? S.meas.out.lufs + (S.makeup - S.meas.makeup) : null; }
+/** The polished song's true peak at the gain finally settled on. The last render may sit a fraction of a dB off that
+ *  gain: the peak moves with it, up to where the limiter holds it (0.24 dB under the ceiling). */
+function peakNow() {
+  const m = S.meas, d = S.makeup - m.makeup, hold = S.p.out.ceiling - 0.24;
+  if (Math.abs(d) < 0.005) return m.out.tp;
+  return d > 0 ? Math.max(m.out.tp, Math.min(m.out.tp + d, hold)) : m.stats.limMax < 0.05 ? m.out.tp + d : m.out.tp;
+}
 
 function paintReadout() {
   const an = S.an, m = S.meas, pol = polishedLufs();
@@ -452,10 +502,10 @@ function paintReadout() {
   $("readout").innerHTML = [
     cell("IN", `${num(an.lufs)} LUFS`, "Loudness of the original, over the whole song"),
     cell("OUT", m ? `${num(pol)} LUFS` : "—", "Loudness of the polished song"),
-    cell("PEAK", m ? `${num(m.out.tp)} dBTP` : "—", "Highest true peak of the polished song"),
+    cell("PEAK", m ? `${num(peakNow())} dBTP` : "—", "Highest true peak of the polished song"),
     cell("CORR", num(m ? m.out.corr : an.corr, 2), "Stereo correlation: 1 = mono, near 0 = very wide, below 0 = phase trouble"),
     cell("LEVELER", m ? cutDb(m.stats.levMax) : "—", "The most the leveler turned a loud part down"),
-    cell("MATCH", sdb(S.makeup), "Gain added so the polished song is as loud as the original (plus your Output gain)"),
+    cell("GAIN", sdb(S.makeup), "Gain on the way out: down to the target loudness, or to match the original, plus your Output knob"),
     cell("CHANGE", m ? `${num(m.out.change)} dB` : "—", "How far the sound moved on average, band by band and moment by moment, at equal loudness (volume alone doesn't count): under 0.5 dB is subtle, over 1.5 dB is a lot"),
     `<span class="chip" title="The limiter keeps true peaks under this">CEILING ${num(S.p.out.ceiling)} dBTP</span>`,
     S.measuring ? `<span class="busy" id="meas-busy">Measuring…</span>` : "",
@@ -706,7 +756,7 @@ async function ensureAudio(fileRate) {
   await S.ctx.audioWorklet.addModule("/polish/worklet.js");
   S.node = new AudioWorkletNode(S.ctx, "polish", { numberOfInputs: 1, numberOfOutputs: 2, outputChannelCount: [2, 2], channelCount: 2, channelCountMode: "explicit", channelInterpretation: "speakers" });
   S.node.connect(S.ctx.destination, 0);
-  S.node.port.onmessage = ({ data }) => { if (data.type === "meter" && S.playing) { S.live = data.v; paintLive(); } };
+  S.node.port.onmessage = ({ data }) => { if (data.type === "meter" && S.playing) { S.live = data.v; S.loud = data.loud ?? null; paintLive(); paintLufs(); } };
   // live spectrum: the original (fed from the source) and the polished signal (worklet output 2), into a muted sink
   const mk = () => { const a = S.ctx.createAnalyser(); a.fftSize = 8192; a.smoothingTimeConstant = 0.8; a.minDecibels = -140; a.maxDecibels = 0; return a; };
   S.anO = mk(); S.anP = mk(); S.bandIdx = null;
@@ -838,7 +888,7 @@ async function play() {
   src.onended = () => { if (S.src === src && S.playing) { S.playing = false; S.offset = 0; S.src = null; paintPlay(); drawWave(); drawSpectrum(); } };
   paintPlay(); loop();
 }
-function stop() { if (S.src) { S.offset = position(); S.playing = false; try { S.src.stop(); } catch {} S.src = null; } S.live = null; paintPlay(); drawSpectrum(); if (S.an) paintAll(); }
+function stop() { if (S.src) { S.offset = position(); S.playing = false; try { S.src.stop(); } catch {} S.src = null; } S.live = null; S.loud = null; paintPlay(); drawSpectrum(); if (S.an) paintAll(); }
 function seek(t) { const was = S.playing; stop(); S.offset = clamp(t, 0, S.buf.duration); if (was) play(); else drawWave(); }
 function paintPlay() { $("play-ic").innerHTML = S.playing ? '<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>' : '<path d="M7 4v16l13-8z"/>'; $("play").setAttribute("aria-label", S.playing ? "Pause" : "Play"); }
 function loop() { drawWave(); if (S.playing) { drawSpectrum(); requestAnimationFrame(loop); } }

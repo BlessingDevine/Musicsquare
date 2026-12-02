@@ -1,8 +1,8 @@
 // Squaredrum Polish: the processing chain, plain JS so the same code runs live (worklet.js, while you listen)
 // and offline (worker.js, to measure and to export). Stereo in, stereo out, sample by sample.
 //
-// Order: low tighten → tone match → mud cut → vocal focus → de-fizz → air → punch → warmth → stereo → leveler
-//        → output gain / level match → dry/wet → look-ahead limiter (ceiling dBTP, intersample-aware).
+// Order: de-clip → low tighten → tone match → mud cut → vocal focus → de-fizz → air → punch → warmth → stereo → leveler
+//        → output gain / level (to the target loudness) → dry/wet → look-ahead limiter (ceiling dBTP, intersample-aware).
 // Dynamic bands are "x + (g − 1)·bandpass(x)": a bell whose depth follows the detector, detected on the mid and
 // applied the same to L and R so the stereo image never shifts.
 
@@ -54,6 +54,24 @@ export class Biquad {
   reset() { this.z1 = this.z2 = 0; }
 }
 
+/** The loudness standard's two weighting filters (BS.1770 "K-weighting": a shelf that lifts the top, then a high-pass),
+ *  designed the way libebur128 and ffmpeg design them, so a LUFS figure here is the figure they give. The textbook
+ *  shelf and high-pass used before read 0.04–0.14 LU under ffmpeg (a song set to −14.0 measured −13.9 there).
+ *  → [shelf, highpass] */
+export function kWeight(sr) {
+  const shelf = new Biquad(), hp = new Biquad();
+  {
+    const K = Math.tan((Math.PI * 1681.974450955533) / sr), Q = 0.7071752369554196, Vh = Math.pow(10, 3.999843853973347 / 20), Vb = Math.pow(Vh, 0.4996667741545416), a0 = 1 + K / Q + K * K;
+    shelf.b0 = (Vh + (Vb * K) / Q + K * K) / a0; shelf.b1 = (2 * (K * K - Vh)) / a0; shelf.b2 = (Vh - (Vb * K) / Q + K * K) / a0;
+    shelf.a1 = (2 * (K * K - 1)) / a0; shelf.a2 = (1 - K / Q + K * K) / a0;
+  }
+  {
+    const K = Math.tan((Math.PI * 38.13547087602444) / sr), Q = 0.5003270373238773, a0 = 1 + K / Q + K * K;
+    hp.b0 = 1; hp.b1 = -2; hp.b2 = 1; hp.a1 = (2 * (K * K - 1)) / a0; hp.a2 = (1 - K / Q + K * K) / a0;
+  }
+  return [shelf, hp];
+}
+
 /** Magnitude in dB of a biquad at f (for drawing EQ curves). */
 export function biquadDb(bq, f, sr) {
   const w = (2 * Math.PI * f) / sr, c1 = Math.cos(w), s1 = Math.sin(w), c2 = Math.cos(2 * w), s2 = Math.sin(2 * w);
@@ -74,6 +92,111 @@ class Smooth {
   constructor() { this.v = 0; this.a = 0; this.r = 0; }
   set(attMs, relMs, sr) { this.a = coef(attMs, sr); this.r = coef(relMs, sr); return this; }
   run(t) { const k = t < this.v ? this.a : this.r; this.v = k * this.v + (1 - k) * t; return this.v; }
+}
+
+function erfc(x) { // Abramowitz & Stegun 7.1.26
+  const t = 1 / (1 + 0.3275911 * Math.abs(x)), y = (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+  return x >= 0 ? y : 2 - y;
+}
+
+/** De-clip, one channel. A flat top is 3 or more samples in a row at or above the clip level T (one stray sample under
+ *  it doesn't end the run: MP3 blurs flat tops). Each one is rebuilt in three steps:
+ *   1. learn how this stretch of the song moves from the samples around it (linear prediction, order 16);
+ *   2. fill the flat top with the values that fit that movement best (Janssen's interpolation);
+ *   3. lean each value toward "at least as far out as what is there now", the one thing clipping tells us for sure
+ *      (the mean of a bell curve cut off at that level), a few rounds. Nothing is ever pulled inward.
+ *  It needs to see past the flat top before the top leaves, so everything is delayed by D samples (5 ms).
+ *  Scored against known answers (three songs clipped on purpose at three depths, 2026-12-02): 2.7 dB closer to the clean
+ *  original as a WAV, 1.7 dB through a 320k MP3, about half of the lost peak height back, never further away.
+ *  A plain curve through the edges of each flat top was tried first: it put the height back in the wrong shape and
+ *  ended 1–3 dB FURTHER from the original. */
+class Declip {
+  constructor(sr) {
+    const P = (this.P = 16), W = (this.W = 256);
+    this.D = Math.max(P + 24, Math.round(0.005 * sr));
+    const M = (this.maxM = Math.min(160, this.D - P - 8)); // longer flat tops than this are left as they are
+    let N = 1; while (N < this.D + W + 64) N <<= 1;
+    this.N = N; this.mask = N - 1;
+    this.buf = new Float32Array(N); this.raw = new Float32Array(N);
+    this.wb = new Float64Array(W + M + P + 8); this.r = new Float64Array(P + 1); this.a = new Float64Array(P + 1); this.tmp = new Float64Array(P + 1); this.bb = new Float64Array(P + 1);
+    this.A = new Float64Array(M * M); this.rhs = new Float64Array(M); this.rk = new Float64Array(M); this.z = new Float64Array(M);
+    this.T = Infinity; this.amount = 1;
+    this.x0 = 0;      // the untouched sample that left with the last step()
+    this.fixed = 0;   // flat tops rebuilt
+    this.up = 1;      // how far above T the highest rebuilt top went (a ratio) since the meter last read it
+    this.upMax = 1;   // … and overall
+    this.reset();
+  }
+  reset() { this.buf.fill(0); this.raw.fill(0); this.n = 0; this.run = -1; this.sign = 1; this.last = -1; this.pend = -1; this.pendEnd = 0; }
+  /** One sample in; the sample from D ago out, rebuilt if it sat in a flat top. */
+  step(x) {
+    const b = this.buf, m = this.mask, n = this.n, T = this.T;
+    b[n & m] = x; this.raw[n & m] = x;
+    if (T < 1e6) {
+      if (this.run >= 0) {
+        if (x * this.sign >= T) this.last = n;
+        else if (n - this.last > 1) { if (this.last + 1 - this.run >= 3) { this.pend = this.run; this.pendEnd = this.last + 1; } this.run = -1; }
+      }
+      if (this.run < 0 && (x >= T || -x >= T)) { this.run = n; this.sign = x > 0 ? 1 : -1; this.last = n; }
+      if (this.pend >= 0 && n >= this.pendEnd + this.P) { this.rebuild(this.pend, this.pendEnd); this.pend = -1; }
+    } else if (this.run >= 0 || this.pend >= 0) { this.run = -1; this.pend = -1; }
+    this.n = n + 1;
+    this.x0 = this.raw[(n - this.D) & m];
+    return b[(n - this.D) & m];
+  }
+  rebuild(s, e) {
+    const b = this.buf, m = this.mask, n = this.n, M = e - s, P = this.P;
+    if (M > this.maxM || s - 3 <= n - this.D) return; // too long, or its start has already left
+    const sg = b[s & m] > 0 ? 1 : -1, wb = this.wb, r = this.r, a = this.a, tmp = this.tmp, bb = this.bb;
+    // 1. how the song moves around here: autocorrelation of the windowed stretch → prediction coefficients (Levinson)
+    const w0 = Math.max(n - this.N + 2, s - this.W), wn = Math.min(n, e + P + 1) - w0;
+    let wsum = 0;
+    for (let i = 0; i < wn; i++) { const wv = 0.5 - 0.5 * Math.cos((2 * Math.PI * (i + 0.5)) / wn); wb[i] = b[(w0 + i) & m] * wv; wsum += wv * wv; }
+    for (let k = 0; k <= P; k++) { let acc = 0; for (let i = k; i < wn; i++) acc += wb[i] * wb[i - k]; r[k] = acc; }
+    if (!(r[0] > 1e-12)) return;
+    r[0] *= 1.0003;
+    a.fill(0); a[0] = 1;
+    let err = r[0];
+    for (let i = 1; i <= P; i++) {
+      let acc = r[i]; for (let j = 1; j < i; j++) acc += a[j] * r[i - j];
+      const k = -acc / err;
+      for (let j = 1; j < i; j++) tmp[j] = a[j] + k * a[i - j];
+      for (let j = 1; j < i; j++) a[j] = tmp[j];
+      a[i] = k; err *= 1 - k * k;
+      if (!(err > 0)) return;
+    }
+    for (let l = 0; l <= P; l++) { let acc = 0; for (let k = 0; k + l <= P; k++) acc += a[k] * a[k + l]; bb[l] = acc; }
+    // 2. the best fit for the missing samples: B u = rhs, B[i][j] = bb[|i − j|], rhs from the known samples within P
+    const A = this.A, rhs = this.rhs, rk = this.rk, z = this.z;
+    for (let i = 0; i < M; i++) {
+      let acc = 0; const t = s + i;
+      for (let l = -P; l <= P; l++) { const q = t + l; if ((q >= s && q < e) || q > n) continue; acc -= bb[l < 0 ? -l : l] * b[q & m]; }
+      rhs[i] = acc; rk[i] = acc;
+      for (let j = 0; j < M; j++) { const d = i > j ? i - j : j - i; A[i * M + j] = d <= P ? bb[d] : 0; }
+    }
+    for (let i = 0; i < M; i++) for (let j = 0; j <= i; j++) { // Cholesky
+      let acc = A[i * M + j]; for (let k = 0; k < j; k++) acc -= A[i * M + k] * A[j * M + k];
+      if (i === j) { if (!(acc > 1e-12)) return; A[i * M + i] = Math.sqrt(acc); } else A[i * M + j] = acc / A[j * M + j];
+    }
+    for (let i = 0; i < M; i++) { let acc = rhs[i]; for (let k = 0; k < i; k++) acc -= A[i * M + k] * rhs[k]; rhs[i] = acc / A[i * M + i]; }
+    for (let i = M - 1; i >= 0; i--) { let acc = rhs[i]; for (let k = i + 1; k < M; k++) acc -= A[k * M + i] * rhs[k]; rhs[i] = acc / A[i * M + i]; }
+    // 3. "at least as far out as it is now": each sample toward the mean of its bell curve cut off at its present value
+    const sd = Math.sqrt(Math.max(err / wsum, 1e-14) / bb[0]) * 1.5; // 1.5: tuned; 2 and up overshoots
+    for (let i = 0; i < M; i++) z[i] = Math.max(sg * rhs[i], sg * b[(s + i) & m]);
+    for (let sw = 0; sw < 4; sw++) for (let i = 0; i < M; i++) {
+      let acc = rk[i]; const j0 = i > P ? i - P : 0, j1 = i + P < M ? i + P : M - 1;
+      for (let j = j0; j <= j1; j++) if (j !== i) acc -= bb[j > i ? j - i : i - j] * sg * z[j];
+      const mu = (sg * acc) / bb[0], c = sg * b[(s + i) & m], al = (c - mu) / sd;
+      z[i] = al > 8 ? c + sd / al : al < -8 ? mu : mu + (sd * Math.exp(-0.5 * al * al)) / 2.5066282746 / (0.5 * erfc(al / 1.4142135624));
+    }
+    const lim = this.T * 2; // never more than 6 dB over the clip level
+    let top = 0;
+    for (let i = 0; i < M; i++) {
+      const x = sg * b[(s + i) & m], h = z[i] > lim ? lim : z[i];
+      if (h > x) { b[(s + i) & m] = sg * (x + this.amount * (h - x)); if (h > top) top = h; }
+    }
+    if (top > 0) { this.fixed++; const u = top / this.T; if (u > this.up) this.up = u; if (u > this.upMax) this.upMax = u; }
+  }
 }
 
 export const TONE_BANDS = [40, 80, 160, 315, 630, 1250, 2500, 5000, 10000, 16000];
@@ -98,6 +221,9 @@ export const CHAR_SCALE = { clean: 0, tape: 0.6, tube: 0.75 };
 /** Every setting, in plain units. The page fills these from the auto analysis and your changes. */
 export function defaultParams() {
   return {
+    // de-clip: a flat top is 3+ samples at or above (peak − depth) dBFS. peak: the song's own highest sample, set by the
+    // page from the analysis; null (nothing measured yet) = idle. depth: how far under that peak the clip level sits.
+    declip: { on: true, peak: null, depth: 0, amount: 1 },
     low: { on: true, hp: 30, slope: 12, monoBelow: 120, mono: 0.8, boomFreq: 70, boomCut: 2, boomThresh: -12 },
     tone: { on: true, amount: 1, gains: TONE_BANDS.map(() => 0), top: 0 }, // top: the top trim (dB, ≤ 0), set by measuring
     mud: { on: true, freq: 320, q: 1, depth: 0, thresh: -22, dynamic: true },
@@ -108,15 +234,17 @@ export function defaultParams() {
     warmth: { on: true, drive: 0.15, tone: 0, character: "tube" },
     stereo: { on: true, width: 1, stabilize: 0, from: 2500, thresh: 2 },
     level: { on: true, allowance: 2, amount: 1, range: 3, target: -14 },
-    out: { gain: 0, makeup: 0, match: true, mix: 1, ceiling: -1 },
-    listen: null, // "low" | "mud" | "vocal" | "fizz" | "fizz2": hear only what that module works on
+    // match: "target" = down to the target loudness if the song is louder (never up) · true = as loud as the original,
+    // without leaning on the limiter · "full" = as loud as the original · false = no level change. makeup: the gain the worker found for it.
+    out: { gain: 0, makeup: 0, match: "target", target: -14, mix: 1, ceiling: -1 },
+    listen: null, // "declip" | "low" | "mud" | "vocal" | "fizz" | "fizz2": hear only what that module works on
   };
 }
 
 export class Chain {
   constructor(sr) {
     this.sr = sr;
-    const B = () => new Biquad();
+    const B = () => new Biquad(), KS = () => kWeight(sr)[0], KH = () => kWeight(sr)[1];
     this.f = {
       hp: [B(), B(), B(), B()], // L1 L2 R1 R2
       monoHp: [B()],
@@ -129,7 +257,8 @@ export class Chain {
       punch: [B(), B()], punchDet: B(),
       warmLo: [B(), B()], warmHi: [B(), B()], tapeLp: [B(), B()], satLp: [B(), B()], satOut: [B(), B()],
       sideLp: B(), midHp: B(),
-      kShelf: [B(), B()], kHp: [B(), B()],
+      kShelf: [KS(), KS()], kHp: [KH(), KH()], // the leveler's loudness weighting
+      mInS: [KS(), KS()], mInH: [KH(), KH()], mOutS: [KS(), KS()], mOutH: [KH(), KH()], // the live loudness meter's, original and polished
     };
     this.e = {
       boom: new Env(), mud: new Env(), fizz: new Env(), fizz2: new Env(),
@@ -152,15 +281,21 @@ export class Chain {
     this.hl = new Float64Array(OSN); this.hr = new Float64Array(OSN); this.hp_ = 0; this.hot = 0;
     this.ab = 1; this.abV = 1; this.abK = coef(15, sr); // ab: 1 = polished, 0 = original
     this.fairPol = 1; this.fairOrig = 1; this.fpV = 1; this.foV = 1; // Fair compare: gain (≤ 1) on whichever side is louder
+    this.dc = [new Declip(sr), new Declip(sr)]; // de-clip, left and right
+    // live loudness (worklet only: meterOn): mean square per 100 ms, the last 3 s of them, original and polished
+    this.meterOn = false; this.lmBlk = Math.round(0.1 * sr); this.lmIn = new Float64Array(30); this.lmOut = new Float64Array(30);
+    this.lmI = 0; this.lmO = 0; this.lmC = 0; this.lmP = 0; this.lmFill = 0;
     this.stats = null;
     this.setParams(defaultParams());
   }
 
-  get latency() { return this.L + OSH + 1; }
+  get latency() { return this.dc[0].D + this.L + OSH + 1; } // de-clip's look-ahead + the limiter's
 
   setParams(p) {
     this.p = p;
     const sr = this.sr, f = this.f;
+    const clipT = p.declip.on && p.declip.amount > 0 && typeof p.declip.peak === "number" ? LIN(p.declip.peak - p.declip.depth) : Infinity;
+    this.dc.forEach((d) => { d.T = clipT; d.amount = Math.min(1, Math.max(0, p.declip.amount)); });
     f.hp.forEach((b) => b.set("hp", p.low.hp, 0.707, 0, sr));
     f.monoHp[0].set("hp", p.low.monoBelow, 0.707, 0, sr);
     f.boomDet.set("bp", p.low.boomFreq, 2, 0, sr); f.boom.forEach((b) => b.set("bp", p.low.boomFreq, 2, 0, sr));
@@ -190,7 +325,6 @@ export class Chain {
     f.satLp.forEach((b) => b.set("lp", 1500, 0.707, 0, sr));
     f.satOut.forEach((b) => b.set("lp", 4000, 0.707, 0, sr));
     f.sideLp.set("lp", p.stereo.from, 0.707, 0, sr); f.midHp.set("hp", p.stereo.from, 0.707, 0, sr);
-    f.kShelf.forEach((b) => b.set("highshelf", 1681, 0.707, 4, sr)); f.kHp.forEach((b) => b.set("hp", 38, 0.5, 0, sr));
     const e = this.e;
     e.boom.set(5, 120, sr); e.mud.set(10, 150, sr);
     e.fizz.set(p.fizz.attack, p.fizz.release, sr); e.fizz2.set(p.fizz.attack, p.fizz.release, sr);
@@ -214,11 +348,14 @@ export class Chain {
     this.dl.fill(0); this.dr.fill(0); this.dryL.fill(0); this.dryR.fill(0); this.dp = 0;
     this.qh = this.qt = 0; this.n = 0; this.box.fill(1); this.boxSum = this.L; this.boxP = 0; this.hold = 1;
     this.hl.fill(0); this.hr.fill(0); this.hp_ = 0; this.hot = 0;
+    this.dc.forEach((d) => d.reset());
+    this.lmIn.fill(0); this.lmOut.fill(0); this.lmI = this.lmO = 0; this.lmC = 0; this.lmP = 0; this.lmFill = 0;
   }
 
   /** Turn on gathering of what each module did (offline renders). Sums are per sample; divide by n. */
   collect() {
-    this.stats = { n: 0, boom: 0, mud: 0, fizz: 0, fizz2: 0, fizzMax: 0, tail: 0, punch: 0, stab: 0, lev: 0, levMax: 0, lim: 0, limMax: 0, limBusy: 0,
+    this.dc.forEach((d) => { d.fixed = 0; d.upMax = 1; });
+    this.stats = { n: 0, declip: 0, declipMax: 0, boom: 0, mud: 0, fizz: 0, fizz2: 0, fizzMax: 0, tail: 0, punch: 0, stab: 0, lev: 0, levMax: 0, lim: 0, limMax: 0, limBusy: 0,
       pkHist: new Uint32Array(2048) }; // pkHist: peak level going into the limiter, 512 steps per 1.0 (so the worker can see the headroom)
   }
 
@@ -231,10 +368,12 @@ export class Chain {
   /** inL/inR → outL/outR (same length). Live, out carries the A/B mix; offline, pass ab = 1 and fair = 0. */
   process(inL, inR, outL, outR, pL = null, pR = null) { // pL/pR: the polished signal alone (live spectrum)
     const p = this.p, f = this.f, e = this.e, s = this.s, st = this.stats, listen = p.listen;
-    const n = inL.length, cap = this.gq.length, L = this.L, D = L + OSH + 1;
+    const n = inL.length, cap = this.gq.length, L = this.L, D = L + OSH + 1, dc0 = this.dc[0], dc1 = this.dc[1], meter = this.meterOn;
     for (let i = 0; i < n; i++) {
-      const xl = inL[i], xr = inR[i];
-      let l = xl, r = xr, lis = 0, lisR = 0, haveLis = false;
+      // --- de-clip: rebuilds flat tops. Everything after this point runs its look-ahead later; xl/xr = the original, delayed the same
+      let l = dc0.step(inL[i]), r = dc1.step(inR[i]), lis = 0, lisR = 0, haveLis = false;
+      const xl = dc0.x0, xr = dc1.x0;
+      if (listen === "declip") { lis = l - xl; lisR = r - xr; haveLis = true; }
 
       // --- low tighten: sub high-pass, mono below a frequency, dynamic boom bell
       if (p.low.on) {
@@ -419,7 +558,23 @@ export class Chain {
       outL[i] = odl * go + yl * gp;
       outR[i] = odr * go + yr * gp;
       if (pL) { pL[i] = yl; pR[i] = yr; }
+      if (meter) { // live loudness: K-weighted mean square of the original and of the polished signal, per 100 ms
+        const a1 = f.mInS[0].run(f.mInH[0].run(odl)), a2 = f.mInS[1].run(f.mInH[1].run(odr)), b1 = f.mOutS[0].run(f.mOutH[0].run(yl)), b2 = f.mOutS[1].run(f.mOutH[1].run(yr));
+        this.lmI += a1 * a1 + a2 * a2; this.lmO += b1 * b1 + b2 * b2;
+        if (++this.lmC >= this.lmBlk) {
+          this.lmIn[this.lmP] = this.lmI / this.lmC; this.lmOut[this.lmP] = this.lmO / this.lmC;
+          this.lmP = (this.lmP + 1) % 30; if (this.lmFill < 30) this.lmFill++;
+          this.lmI = this.lmO = 0; this.lmC = 0;
+        }
+      }
     }
+    if (st) { st.declip = dc0.fixed + dc1.fixed; st.declipMax = DB(Math.max(dc0.upMax, dc1.upMax)); }
+  }
+
+  /** Live loudness, LUFS: momentary (the last 0.4 s) and short-term (the last 3 s), original and polished. −100 = nothing yet. */
+  loud() {
+    const lu = (ring, k) => { const c = Math.min(k, this.lmFill); if (!c) return -100; let s = 0; for (let j = 1; j <= c; j++) s += ring[(this.lmP - j + 30) % 30]; return -0.691 + 10 * Math.log10(s / c + 1e-12); };
+    return { inM: lu(this.lmIn, 4), inS: lu(this.lmIn, 30), outM: lu(this.lmOut, 4), outS: lu(this.lmOut, 30) };
   }
 
   /** fairDb: how much quieter polished is than the original (dB; negative = louder). The louder one is turned down by it. */
