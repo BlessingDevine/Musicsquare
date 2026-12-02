@@ -249,14 +249,34 @@ const POLISH_FILES = new Set(["app.js", "dsp.js", "worker.js", "worklet.js"]);
 const polishSaved = new Set(); // files Export wrote, so "Show in Finder" may reveal them
 let polishLastSave = null;
 
-/** Export: the page posts a WAV; asks where to save it, then writes WAV or MP3 under a safe, unused name. */
-async function polishSave(req, rawName, fmt) {
+const polishUploads = new Map(); // upload id → { file, parts, bytes, at }: an export on its way in, piece by piece
+
+/** One piece of an export. The page sends the WAV in pieces of a few MB, in order: sent whole, anything over about
+ *  128 MB crashed the browser tab (a 96 kHz song past 3:50). polishSave then picks the finished file up by its id. */
+async function polishUpload(req, id, part) {
+  if (!/^[a-f0-9]{32}$/.test(id ?? "")) throw new Error("Bad upload.");
+  for (const [k, u] of polishUploads) if (Date.now() - u.at > 3600e3) { rmSync(u.file, { force: true }); polishUploads.delete(k); } // exports abandoned over an hour ago
+  let u = polishUploads.get(id);
+  if (!u && Number(part) === 0) polishUploads.set(id, (u = { file: join(tmpdir(), `polish-${id}.wav`), parts: 0, bytes: 0, at: Date.now() }));
+  if (!u || Number(part) !== u.parts) throw new Error("That export was interrupted. Try again.");
+  const len = Number(req.headers["content-length"] ?? 0);
+  if (u.bytes + len > 2 * 1024 ** 3) throw new Error("That export is over 2 GB.");
+  await pipeline(req, createWriteStream(u.file, { flags: u.parts ? "a" : "wx" }));
+  u.parts++; u.bytes += len; u.at = Date.now();
+  return { ok: true };
+}
+
+/** Export: asks where to save the WAV the page sent (in pieces: id; or whole, as the request body), then writes WAV or
+ *  MP3 under a safe, unused name. */
+async function polishSave(req, rawName, fmt, id) {
   if (fmt !== "wav" && fmt !== "mp3") throw new Error("Unknown format.");
   const stem = basename(String(rawName ?? "")).replace(/[\u0000-\u001f/\\:]/g, "").replace(/^\.+/, "").slice(0, 150) || "polished";
-  if (Number(req.headers["content-length"] ?? 0) > 2 * 1024 ** 3) throw new Error("That export is over 2 GB.");
-  const tmp = join(tmpdir(), `polish-${randomBytes(6).toString("hex")}.wav`);
+  const sent = id ? polishUploads.get(id) : null;
+  if (id && !sent) throw new Error("That export was interrupted. Try again.");
+  if (!id && Number(req.headers["content-length"] ?? 0) > 2 * 1024 ** 3) throw new Error("That export is over 2 GB.");
+  const tmp = sent ? sent.file : join(tmpdir(), `polish-${randomBytes(6).toString("hex")}.wav`);
   try {
-    await pipeline(req, createWriteStream(tmp, { flags: "wx" }));
+    if (sent) { polishUploads.delete(id); req.resume(); } else await pipeline(req, createWriteStream(tmp, { flags: "wx" }));
     const fd = openSync(tmp, "r"), hb = Buffer.alloc(12);
     readSync(fd, hb, 0, 12, 0); closeSync(fd);
     const head = hb.toString("latin1");
@@ -266,8 +286,7 @@ async function polishSave(req, rawName, fmt) {
     let to = join(folder, `${stem}.${fmt}`);
     for (let n = 2; existsSync(to); n++) to = join(folder, `${stem} ${n}.${fmt}`);
     if (fmt === "mp3") {
-      const r = spawnSync("ffmpeg", ["-v", "error", "-n", "-i", tmp, "-codec:a", "libmp3lame", "-b:a", "320k", "-id3v2_version", "3", to], { encoding: "utf8" });
-      if (r.status !== 0) throw new Error(`MP3 encoding failed: ${(r.stderr || "").trim().slice(0, 200)}`);
+      await runQuiet("ffmpeg", ["-v", "error", "-n", "-i", tmp, "-codec:a", "libmp3lame", "-b:a", "320k", "-id3v2_version", "3", to]).catch((e) => { rmSync(to, { force: true }); throw new Error(`MP3 encoding failed: ${e.message.slice(0, 200)}`); });
     } else {
       try { renameSync(tmp, to); } catch { copyFileSync(tmp, to); }
     }
@@ -279,23 +298,50 @@ async function polishSave(req, rawName, fmt) {
   }
 }
 
-// Vocal check: Demucs splits off the vocal (~16 s a song on the GPU), then the vocal's level against the whole mix
-// decides. Same method and threshold as agent-tools/mastering/master.py (VOCAL_MIN_DB): below −14 dB = instrumental
-// (instrument bleed in Mozart instrumentals reached −17.7 dB; sung vocals sit near −6 dB).
+// Vocal check. Demucs splits off the "voice" (~16 s a song on the GPU); polish/voice.py then measures it.
+//  · Under −22 dB against the mix: nothing voice-like, an instrumental.
+//  · Otherwise its tone decides, in any language: a lead instrument that Demucs mistook for a voice (sarangi, veena,
+//    flute) is dark, pure tone that comes and goes; a singer or rapper is broken up by consonants and bright vowels and
+//    is there most of the song. Score ≥ 48 = instrument.
+//  · A saxophone scores like a voice but sits ~20 dB down, below any lead vocal (those were −3.7 to −12.3 dB), so under
+//    −16 dB Whisper listens for words in the loudest minute.
+// Why not the level alone: those instruments reach −10 dB while Amapiano vocals sit at −8 to −12. Why not words alone:
+// Whisper hears 0–8 "words" in clear isiXhosa, Sesotho and isiZulu vocals, the same as on a sarangi.
+// Measured 2026-12-01 through this endpoint on 70 songs: 27 of 27 vocal songs right (pop, rock, Spanish, 20 Piano
+// Nation), 41 of 43 instrumentals (lounge, lofi, piano, meditation). The two misses, "Ascend" and "Alexandria Balcony",
+// are bright lead instruments at −10 dB that score like a voice (27–29); nothing tried splits them from a softly sung
+// isiZulu vocal without losing real vocals, so the page says a lead instrument can sound like a voice.
 const MASTERING = process.env.SQ_MASTERING ?? join(homedir(), "Desktop/SQUARE MUSIC PROJECTS/SQUARE BUSINESS/agent-tools/mastering");
-const VOCAL_MIN_DB = -14;
+const WHISPER_MODEL = process.env.SQ_WHISPER_MODEL ?? join(homedir(), "Sites/models/ggml-large-v3-turbo.bin");
+const VOCAL_NONE_DB = -22, VOCAL_QUIET_DB = -16, LEAD_SCORE = 48, CLOSE_CALL = 8; // see above; within CLOSE_CALL of the line the page says so
+const NOT_WORDS = new Set("thank you thanks for watching please subscribe subtitles music bye the and to".split(" ")); // what Whisper says to silence
 let polishVocalChild = null;
 
-function runQuiet(cmd, args) {
+/** Runs a command, resolves with its output. track: remember it as the running vocal check (a newer song stops it). */
+function runQuiet(cmd, args, track = false) {
   return new Promise((done, fail) => {
     const child = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
-    polishVocalChild = child;
+    if (track) polishVocalChild = child;
     let out = "", err = "";
     child.stdout.on("data", (b) => (out += b));
     child.stderr.on("data", (b) => (err = (err + b).slice(-2000)));
     child.on("error", fail);
     child.on("close", (code, sig) => (code === 0 ? done(out) : fail(new Error(sig ? "Stopped." : err.trim().split("\n").pop() || `exit ${code}`))));
   });
+}
+
+/** How many words Whisper hears in 60 s of the voice track (from `start` seconds); null if Whisper isn't installed. */
+async function heardWords(vocalsWav, start, dir) {
+  if (!existsSync(WHISPER_MODEL)) return null;
+  try {
+    await runQuiet("ffmpeg", ["-v", "error", "-y", "-ss", String(start), "-t", "60", "-i", vocalsWav, "-ac", "1", "-ar", "16000", join(dir, "w.wav")], true);
+    const text = await runQuiet("whisper-cli", ["-m", WHISPER_MODEL, "-f", join(dir, "w.wav"), "-l", "en", "-nt", "-np"], true);
+    const tokens = (text.toLowerCase().match(/\p{L}{2,}/gu) ?? []).filter((w) => !NOT_WORDS.has(w));
+    return { total: tokens.length, distinct: new Set(tokens).size };
+  } catch (e) {
+    if (e.message === "Stopped.") throw e;
+    return null;
+  }
 }
 
 /** The venvs live in SQUARE BUSINESS (Google Drive): a cold first start can take minutes while Drive fetches PyTorch.
@@ -308,23 +354,52 @@ function polishWarm() {
   if (existsSync(py)) spawn(py, ["-c", "import torch, demucs.pretrained as p; p.get_model('htdemucs')"], { stdio: "ignore" }).on("error", () => {});
 }
 
+const polishExt = (rawName) => (extname(String(rawName ?? "")).toLowerCase().match(/^\.(wav|mp3|flac|m4a|aiff?|aac|ogg)$/) ?? [".audio"])[0];
+
+/** A file the browser can't read itself (AIFF and Apple Lossless in Chrome): ffmpeg turns it into a WAV at its own
+ *  rate, 32-bit float so nothing is rounded or clipped, and the page opens that instead. */
+async function polishDecode(req, res, rawName) {
+  if (Number(req.headers["content-length"] ?? 0) > 500 * 1024 ** 2) throw new Error("That song is over 500 MB.");
+  const dir = join(tmpdir(), `polish-dec-${randomBytes(6).toString("hex")}`);
+  mkdirSync(dir);
+  try {
+    const src = join(dir, `in${polishExt(rawName)}`), wav = join(dir, "out.wav");
+    await pipeline(req, createWriteStream(src));
+    await runQuiet("ffmpeg", ["-v", "error", "-y", "-i", src, "-map", "0:a:0", "-vn", "-c:a", "pcm_f32le", wav]).catch(() => { throw new Error("That isn't a sound file this Mac can read."); });
+    res.writeHead(200, { "content-type": "audio/wav", "content-length": statSync(wav).size, "cache-control": "no-store" });
+    await pipeline(createReadStream(wav), res);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function polishVocals(req, rawName) {
   const demucs = join(MASTERING, ".venv-stems/bin/demucs"), py = join(MASTERING, ".venv/bin/python");
   if (!existsSync(demucs) || !existsSync(py)) { req.resume(); return { available: false }; }
   if (Number(req.headers["content-length"] ?? 0) > 500 * 1024 ** 2) throw new Error("That song is over 500 MB.");
   try { polishVocalChild?.kill("SIGTERM"); } catch {} // a newer song replaces an unfinished check
-  const ext = (extname(String(rawName ?? "")).toLowerCase().match(/^\.(wav|mp3|flac|m4a|aiff?|aac|ogg)$/) ?? [".audio"])[0];
+  const ext = polishExt(rawName);
   const dir = join(tmpdir(), `polish-vox-${randomBytes(6).toString("hex")}`);
   mkdirSync(dir);
   try {
     await pipeline(req, createWriteStream(join(dir, `in${ext}`)));
-    await runQuiet("ffmpeg", ["-v", "error", "-y", "-i", join(dir, `in${ext}`), "-ac", "2", "-ar", "44100", join(dir, "song.wav")]);
-    await runQuiet(demucs, ["-n", "htdemucs", "--two-stems", "vocals", "--float32", "--clip-mode", "none", "-d", "mps", "-o", join(dir, "stems"), join(dir, "song.wav")]);
+    await runQuiet("ffmpeg", ["-v", "error", "-y", "-i", join(dir, `in${ext}`), "-ac", "2", "-ar", "44100", join(dir, "song.wav")], true);
+    await runQuiet(demucs, ["-n", "htdemucs", "--two-stems", "vocals", "--float32", "--clip-mode", "none", "-d", "mps", "-o", join(dir, "stems"), join(dir, "song.wav")], true);
     const stems = join(dir, "stems/htdemucs/song");
-    const code = "import sys,numpy as np,soundfile as sf\nv,_=sf.read(sys.argv[1],dtype='float32')\nn,_=sf.read(sys.argv[2],dtype='float32')\nm=v+n\nprint(20*np.log10(np.sqrt(np.mean(v**2))/(np.sqrt(np.mean(m**2))+1e-12)+1e-12))";
-    const vocalDb = Math.round(Number((await runQuiet(py, ["-c", code, join(stems, "vocals.wav"), join(stems, "no_vocals.wav")])).trim()) * 10) / 10;
-    if (!Number.isFinite(vocalDb)) throw new Error("Couldn't measure the vocal.");
-    return { available: true, vocalDb, hasVocals: vocalDb >= VOCAL_MIN_DB, threshold: VOCAL_MIN_DB };
+    await runQuiet("ffmpeg", ["-v", "error", "-y", "-i", join(stems, "vocals.wav"), "-ac", "1", "-ar", "16000", join(dir, "v16.wav")], true);
+    const m = JSON.parse(await runQuiet(py, [join(POLISH_DIR, "voice.py"), join(stems, "vocals.wav"), join(stems, "no_vocals.wav"), join(dir, "v16.wav")], true));
+    const vocalDb = m.level;
+    if (!Number.isFinite(vocalDb) || !Number.isFinite(m.score)) throw new Error("Couldn't measure the vocal.");
+    // how: "level" nothing voice-like · "tone" a lead instrument · "voice" a voice · "words" far down in the mix, Whisper settled it
+    let hasVocals, how, words = null;
+    if (vocalDb < VOCAL_NONE_DB) { hasVocals = false; how = "level"; }
+    else if (m.score >= LEAD_SCORE) { hasVocals = false; how = "tone"; }
+    else if (vocalDb >= VOCAL_QUIET_DB) { hasVocals = true; how = "voice"; }
+    else {
+      words = await heardWords(join(stems, "vocals.wav"), m.start || 0, dir);
+      hasVocals = !!words && (words.total >= 8 || words.distinct >= 5); how = "words";
+    }
+    return { available: true, vocalDb, hasVocals, how, words: words?.total ?? null, score: m.score, close: how !== "level" && Math.abs(m.score - LEAD_SCORE) < CLOSE_CALL };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -802,8 +877,10 @@ createServer(async (req, res) => {
       return send(res, 200, readFileSync(join(POLISH_DIR, url.pathname.slice(8)), "utf8"), "text/javascript; charset=utf-8");
     }
     if (req.headers["x-admin-token"] !== TOKEN) return send(res, 403, { error: "Reload the page." });
-    if (req.method === "POST" && url.pathname === "/api/polish/save") return send(res, 200, await polishSave(req, url.searchParams.get("name"), url.searchParams.get("fmt")));
+    if (req.method === "POST" && url.pathname === "/api/polish/upload") return send(res, 200, await polishUpload(req, url.searchParams.get("id"), url.searchParams.get("part")));
+    if (req.method === "POST" && url.pathname === "/api/polish/save") return send(res, 200, await polishSave(req, url.searchParams.get("name"), url.searchParams.get("fmt"), url.searchParams.get("id")));
     if (req.method === "POST" && url.pathname === "/api/polish/vocals") return send(res, 200, await polishVocals(req, url.searchParams.get("name")));
+    if (req.method === "POST" && url.pathname === "/api/polish/decode") return void (await polishDecode(req, res, url.searchParams.get("name")));
     if (req.method === "POST" && url.pathname === "/api/polish/reveal") {
       const p = String((await body(req)).path ?? "");
       if (!polishSaved.has(p) || !existsSync(p)) return send(res, 404, { error: "That file isn't there any more." });
@@ -895,6 +972,7 @@ createServer(async (req, res) => {
     }
     send(res, 404, { error: "Not found" });
   } catch (e) {
+    if (res.headersSent) return void res.destroy(); // it broke mid-download: a second reply would crash the server
     send(res, 400, { error: e.message });
   }
 }).listen(PORT, "127.0.0.1", () => console.log(`Squaredrum Admin on http://localhost:${PORT}`));

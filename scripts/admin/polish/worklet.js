@@ -19,7 +19,7 @@ class PolishProcessor extends AudioWorkletProcessor {
     const pol = outputs[1];
     this.chain.process(l, r, out[0], out[1] ?? new Float32Array(l.length), pol?.[0] ?? null, pol?.[1] ?? null);
     const c = this.chain, s = c.s, mx = this.mx;
-    const v = { low: -s.boom.v, mud: -s.mud.v, vocal: -s.tail.v, fizz: Math.max(-s.fizz.v, -s.fizz2.v), punch: Math.abs(s.punch.v), stereo: -s.stab.v, level: -s.lev.v, out: -20 * Math.log10(c.limMin) };
+    const v = { low: -s.boom.v, mud: -s.mud.v, vocal: -s.tail.v, fizz: Math.max(-s.fizz.v, -s.fizz2.v), punch: Math.abs(c.pg), stereo: -s.stab.v, level: -s.lev.v, out: -20 * Math.log10(c.limMin) };
     c.limMin = 1;
     for (const k in v) if (!(mx[k] >= v[k])) mx[k] = v[k];
     this.acc += l.length;

@@ -133,7 +133,7 @@ svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-widt
 
 /* main row */
 .main{display:grid;grid-template-columns:300px minmax(0,1fr) 290px;gap:12px;min-height:420px}
-.fixcol{padding:18px;display:flex;flex-direction:column;gap:12px;min-height:0}
+.fixcol{padding:18px;display:flex;flex-direction:column;justify-content:center;gap:14px;min-height:0}
 .dial{align-self:center;position:relative;width:160px;height:160px;touch-action:none;cursor:ns-resize;flex:none}
 .dial svg{width:100%;height:100%}
 .dial .v{position:absolute;inset:0;display:grid;place-items:center;text-align:center;pointer-events:none}
@@ -143,9 +143,10 @@ svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .strength{align-self:center}
 .autoline{font-size:12.5px;color:var(--mute);text-align:center}
 .autoline em{font-style:normal;color:var(--ink);font-weight:500;background:var(--lime-soft);border-radius:6px;padding:0 5px}
-.notes{background:var(--well);border-radius:16px;padding:12px 14px;overflow:auto;flex:1 1 0;min-height:120px;box-shadow:inset 0 1px 2px rgb(17 18 20 / .06)}
-.notes ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}
-.notes li{display:grid;grid-template-columns:10px 1fr;gap:8px;font-size:13px;color:var(--ink-2)}
+/* What I changed: its own full-width panel, every note in view (in the Fix column only three of ten showed) */
+.notes{padding:14px 18px 8px}
+.notes ul{list-style:none;margin:10px 0 0;padding:0;columns:3 300px;column-gap:28px}
+.notes li{display:grid;grid-template-columns:10px 1fr;gap:8px;font-size:13px;color:var(--ink-2);break-inside:avoid;margin:0 0 8px}
 .notes li::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--c,var(--mute));margin-top:6px}
 
 .specpanel{padding:16px 18px 14px;display:flex;flex-direction:column;gap:8px;min-width:0}
@@ -188,6 +189,7 @@ svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .tog[aria-checked=true]::after{transform:translateX(12px)}
 .listen{height:22px;padding:0 8px;border-radius:7px;border:0;background:var(--glass-2);box-shadow:var(--raise-sm);font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--mute)}
 .listen[aria-pressed=true]{background:var(--c);color:var(--solid);box-shadow:none}
+.listen:disabled{opacity:.4;cursor:default}
 .sum{margin-top:10px;font-size:13.5px;min-height:40px;color:var(--ink)}
 .sub2{font-size:12px;color:var(--mute);margin-top:4px;min-height:17px}
 .bar{height:3px;border-radius:2px;background:var(--line);margin-top:10px;overflow:hidden}
@@ -264,7 +266,7 @@ kbd{font-family:var(--mono);font-size:11px;color:var(--mute);background:var(--gl
 
   <section class="panel transport" aria-label="Playback">
     <div class="seg caps ab" role="group" aria-label="Listen to" id="ab"><button type="button" data-ab="0">Original</button><button type="button" data-ab="1">Polished<small id="ab-db"></small></button></div>
-    <button type="button" class="fair" id="fair" aria-pressed="true" title="Plays both at the same loudness, so louder doesn't fool you"><span class="sw"></span>Fair compare</button>
+    <button type="button" class="fair" id="fair" aria-pressed="true" title="Plays both at the same loudness, and draws them that way, so louder doesn't fool you"><span class="sw"></span>Fair compare</button>
     <button type="button" class="play" id="play" aria-label="Play" disabled><svg viewBox="0 0 24 24" id="play-ic"><path d="M7 4v16l13-8z"/></svg></button>
     <div class="wave" id="wave" role="slider" aria-label="Position" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><canvas id="wave-c"></canvas></div>
     <div class="time num" id="time">0:00 / 0:00</div>
@@ -287,7 +289,6 @@ kbd{font-family:var(--mono);font-size:11px;color:var(--mute);background:var(--gl
       </div>
       <div class="seg strength" role="group" aria-label="Strength" id="strength"><button type="button" data-fix="40">Light</button><button type="button" data-fix="70">Balanced</button><button type="button" data-fix="100">Strong</button></div>
       <div class="autoline" id="autoline">AUTO: not run yet</div>
-      <div class="notes"><div class="cap">What I changed</div><ul id="notes"><li style="--c:var(--mute)">Open a song. Polish listens to the whole track, sets itself, and tells you what it changed.</li></ul></div>
     </div>
     <div class="panel specpanel">
       <div class="spechead"><span class="cap">Spectrum</span>
@@ -301,6 +302,8 @@ kbd{font-family:var(--mono);font-size:11px;color:var(--mute);background:var(--gl
       <button class="link" id="reset2" type="button">Reset to auto</button>
     </div>
   </section>
+
+  <section class="panel notes" aria-labelledby="notes-cap"><div class="cap" id="notes-cap">What I changed</div><ul id="notes"><li style="--c:var(--mute)">Open a song. Polish listens to the whole track, sets itself, and tells you what it changed.</li></ul></section>
 
   <section class="mods simple" id="mods" aria-label="Modules"></section>
 </div>
@@ -341,12 +344,14 @@ kbd{font-family:var(--mono);font-size:11px;color:var(--mute);background:var(--gl
   <h2>How Polish works</h2>
   <p>It's a cleanup before mastering, not a rebuild: less mud, boom and fizz, a clearer voice, a steadier level. It can't fix wrong notes or warbly vocals. Regenerate those first.</p>
   <ul>
-    <li><b>Fix</b> sets how much of what it found it corrects. <b>Macros</b> push each area up or down from that (50% = as found).</li>
+    <li><b>Fix</b> sets how much of what it found it corrects. <b>Macros</b> push each area up or down from that (50 % = as found). Clarity and Punch add nothing at 50 %: above brings presence and air, or snap on the hits; below takes them away.</li>
+    <li>It only ever cuts the top end on its own, and it holds its low-end cuts back on a song that is full and warm by design. Pick the <b>Song type</b> so it knows what's intended.</li>
     <li><b>Pro</b> opens every control. A knob you turn stays yours until <b>Reset to auto</b>. Double-click a knob to send it back to auto.</li>
     <li><b>Listen</b> on a module plays only what that module works on.</li>
-    <li>The level is matched to the original, so mastering still sets the final loudness. The ceiling is −1 dBTP.</li>
+    <li>The level is matched to the original where there's room. A master that is already at full level comes out a little quieter instead of being squeezed through the limiter; <b>Fair compare</b> still plays both equally loud and draws both curves that way, and mastering sets the final loudness. The ceiling is −1 dBTP.</li>
+    <li><b>Change</b>, under the spectrum, is how far the sound moved on average at equal loudness. Under 0.5 dB is a light touch; over 1.5 dB is a lot.</li>
   </ul>
-  <p>Keys: <kbd>Space</kbd> play · <kbd>B</kbd> original / polished · <kbd>←</kbd> <kbd>→</kbd> 5 seconds</p>
+  <p>Keys, wherever you last clicked: <kbd>Space</kbd> play · <kbd>B</kbd> original / polished · <kbd>←</kbd> <kbd>→</kbd> 5 seconds</p>
   <div style="display:flex;justify-content:flex-end"><button class="btn" id="help-close" type="button">Close</button></div>
 </dialog>
 
