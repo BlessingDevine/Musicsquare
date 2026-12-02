@@ -143,11 +143,30 @@ svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .strength{align-self:center}
 .autoline{font-size:12.5px;color:var(--mute);text-align:center}
 .autoline em{font-style:normal;color:var(--ink);font-weight:500;background:var(--lime-soft);border-radius:6px;padding:0 5px}
-/* What I changed: its own full-width panel, every note in view (in the Fix column only three of ten showed) */
-.notes{padding:14px 18px 8px}
-.notes ul{list-style:none;margin:10px 0 0;padding:0;columns:3 300px;column-gap:28px}
+/* What I changed: its own full-width panel that folds away, closed until it is asked for. Open, every note is in view
+   (in the Fix column only three of ten showed). It is a native details element, so the browser's Find still reaches the
+   notes while it is closed. Space stays play/pause on its header, as everywhere else; a click or Enter opens it. */
+.notes{padding:0}
+.notes summary{list-style:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px 9px;padding:13px 18px;border-radius:22px;color:var(--faint);cursor:pointer;-webkit-user-select:none;user-select:none}
+.notes summary:hover{color:var(--ink-2)}
+.notes summary:focus-visible{outline-offset:-3px}
+/* the arrow: one shape, drawn as a mask so it takes the text colour, turned rather than swapped so it can move */
+.notes summary::before{content:"";flex:none;width:10px;height:10px;background:currentColor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Cpath d='M1.5 3.5 5 7l3.5-3.5' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat center/contain;rotate:-90deg}
+.notes[open]>summary::before{rotate:0deg}
+.notes summary .cap{color:inherit}
+.notes .count{font-family:var(--mono);font-size:11px}
+.notes .flag{font-size:12px;color:var(--c-vocal)}
+.notes .flag::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:6px}
+.notes ul{list-style:none;margin:0;padding:0 18px 8px;columns:3 300px;column-gap:28px}
 .notes li{display:grid;grid-template-columns:10px 1fr;gap:8px;font-size:13px;color:var(--ink-2);break-inside:avoid;margin:0 0 8px}
 .notes li::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--c,var(--mute));margin-top:6px}
+/* the fold slides where the browser can do it (the height runs between 0 and its own size); elsewhere it just opens */
+.notes::details-content{interpolate-size:allow-keywords;overflow:clip;contain:layout}
+.notes:not([open])::details-content{block-size:0}
+@media (prefers-reduced-motion:no-preference){
+  .notes summary::before{transition:rotate .2s}
+  .notes::details-content{transition:block-size,content-visibility,display;transition-duration:.25s;transition-timing-function:ease-in-out;transition-behavior:allow-discrete}
+}
 
 .specpanel{padding:16px 18px 14px;display:flex;flex-direction:column;gap:8px;min-width:0}
 .spechead{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
@@ -313,7 +332,7 @@ kbd{font-family:var(--mono);font-size:11px;color:var(--mute);background:var(--gl
     </div>
   </section>
 
-  <section class="panel notes" aria-labelledby="notes-cap"><div class="cap" id="notes-cap">What I changed</div><ul id="notes"><li style="--c:var(--mute)">Open a song. Polish listens to the whole track, sets itself, and tells you what it changed.</li></ul></section>
+  <details class="panel notes" id="notes-box"><summary><span class="cap">What I changed</span><span class="count" id="notes-count"></span><span class="flag" id="notes-flag" hidden>Vocal check was a close call</span></summary><ul id="notes"><li style="--c:var(--mute)">Open a song. Polish listens to the whole track, sets itself, and tells you what it changed.</li></ul></details>
 
   <section class="mods simple" id="mods" aria-label="Modules"></section>
 </div>

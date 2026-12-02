@@ -411,6 +411,10 @@ function paintAll() {
   if (!an) return;
   $("autoline").innerHTML = `AUTO: <em>${esc(TYPES[S.songType].name)}</em> · ${esc(SOURCES.find(([v]) => v === S.source)[1])} · ${changes ? `${changes} change${changes > 1 ? "s" : ""}` : "as found"}${S.listen ? " · <em>listening to one module</em>" : ""}`;
   $("notes").innerHTML = notes(p, an);
+  // the panel is folded until asked for: its header still says how much is inside, and shows the one note that asks for a look
+  const noteCount = $("notes").children.length, countEl = $("notes-count"), flagEl = $("notes-flag");
+  if (countEl) countEl.textContent = `${noteCount} note${noteCount === 1 ? "" : "s"}`;
+  if (flagEl) flagEl.hidden = !S.vocalClose;
   const sums = summaries(p);
   document.querySelectorAll("#mods.simple .mod").forEach((card) => {
     const s = sums[card.dataset.mod];
@@ -1032,7 +1036,7 @@ function init() {
   addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); if (S.loading) return; const f = e.dataTransfer.files[0]; if (f) openFile(f); else if (S.an) drop.hidden = true; });
 
   // keys. Space and B work wherever the focus is (after clicking a button or dragging a macro too), as in a DAW;
-  // only a menu, a dialog or a text field keeps them. Buttons still answer to Enter.
+  // only a menu, a dialog or a text field keeps them. Buttons, and the What I changed header, still answer to Enter.
   addEventListener("keydown", (e) => {
     const t = e.target, typing = t.closest?.("select, textarea, dialog, [popover]") || (t.tagName === "INPUT" && t.type !== "range");
     if (typing || e.metaKey || e.ctrlKey || e.altKey || S.loading) return;
@@ -1043,8 +1047,8 @@ function init() {
     else if (e.key === "ArrowRight" && S.buf && !slider) { e.preventDefault(); seek(position() + 5); }
     else if (e.key === "Escape" && S.an) drop.hidden = true;
   });
-  // Space is ours: stop a focused button from also "clicking" itself when the key comes back up
-  addEventListener("keyup", (e) => { if ((e.key === " " || e.code === "Space") && S.buf && e.target.closest?.("button, a") && !e.target.closest?.("dialog, [popover]")) e.preventDefault(); });
+  // Space is ours: stop a focused button (or the What I changed header) from also "clicking" itself when the key comes back up
+  addEventListener("keyup", (e) => { if ((e.key === " " || e.code === "Space") && S.buf && e.target.closest?.("button, a, summary") && !e.target.closest?.("dialog, [popover]")) e.preventDefault(); });
   addEventListener("resize", () => { drawSpectrum(); drawToneMini(); drawWave(); });
   // light/dark follows the Mac (as Admin does): re-read the colours and redraw
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { cssCache.clear(); paintAll(); drawWave(); });
