@@ -218,6 +218,12 @@ svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .drop.over .box{outline-color:var(--lime-line)}
 .drop .fine{margin-top:14px;font-size:12px;color:var(--mute)}
 .drop .x{margin-top:14px}
+#loading{text-align:left;min-width:min(440px,80vw)}
+#loading h2{font-size:24px}
+#loading .pct{font-size:68px;font-weight:400;letter-spacing:-.05em;line-height:1;margin:14px 0 18px}
+#loading .progress.big{width:100%;height:6px;margin:0 0 16px;border-radius:3px}
+#loading .progress.big i{transition:width .35s ease-out}
+#loading p{margin:0;color:var(--mute);font-size:13.5px}
 .progress{height:4px;border-radius:2px;background:var(--line);overflow:hidden;margin:18px auto 0;width:70%}
 .progress[hidden]{display:none}
 .progress i{display:block;height:100%;background:var(--lime-line);width:0;transition:width .2s}
@@ -302,13 +308,20 @@ kbd{font-family:var(--mono);font-size:11px;color:var(--mute);background:var(--gl
 
 <div class="drop" id="drop">
   <div class="box">
-    <h2 id="drop-h">Drop a song here</h2>
-    <p>A finished Suno or Mozart song, or a stem. Polish listens to the whole track, sets itself, and you compare before and after. Fair compare plays both at the same loudness.</p>
-    <button class="btn go" id="choose" type="button">Choose a file</button>
-    <div class="fine">WAV, MP3, FLAC, M4A or AIFF · up to 15 minutes · stays on this Mac</div>
-    <div class="progress" id="load-prog" hidden><i></i></div>
-    <div class="fine" id="load-msg"></div>
-    <div class="x"><button class="link" id="drop-close" type="button" hidden>Keep the current song</button></div>
+    <div id="chooser">
+      <h2 id="drop-h">Drop a song here</h2>
+      <p>A finished Suno or Mozart song, or a stem. Polish listens to the whole track, sets itself, and you compare before and after. Fair compare plays both at the same loudness.</p>
+      <button class="btn go" id="choose" type="button">Choose a file</button>
+      <div class="fine">WAV, MP3, FLAC, M4A or AIFF · up to 15 minutes · stays on this Mac</div>
+      <div class="fine" id="load-msg" role="alert"></div>
+      <div class="x"><button class="link" id="drop-close" type="button" hidden>Keep the current song</button></div>
+    </div>
+    <div id="loading" hidden>
+      <h2>Listening to your song</h2>
+      <div class="pct num" id="load-pct" aria-hidden="true">0%</div>
+      <div class="progress big" id="load-prog" role="progressbar" aria-label="Listening to your song" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
+      <p id="load-stage">Reading the file…</p>
+    </div>
   </div>
 </div>
 <div popover id="st-menu" class="stmenu" role="dialog" aria-label="Song type"><div class="stgrid" id="st-grid"></div></div>

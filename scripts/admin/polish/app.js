@@ -578,13 +578,23 @@ worker.onerror = (e) => toast(`The audio worker stopped: ${esc(e.message || "unk
 const ask = (key, msg, transfer = [], progress) => new Promise((resolve, reject) => { pending.set(key, { resolve, reject, progress }); worker.postMessage(msg, transfer); });
 
 function scheduleMeasure() { clearTimeout(S.measTimer); S.measTimer = setTimeout(measure, 700); }
-async function measure() {
-  if (!S.an) return;
-  if (S.measuring) { S.dirty = true; return; }
+let measureChain = Promise.resolve();
+/** Renders the whole song to measure it, then repeats while the top trim moves. Resolves when the numbers are final. */
+function measure(onProgress) {
+  if (!S.an) return Promise.resolve();
+  if (S.measuring) { S.dirty = true; return measureChain; }
+  measureChain = runMeasures(onProgress);
+  return measureChain;
+}
+async function runMeasures(onProgress) {
+  let pass = 0;
+  do { await measureOnce((f) => onProgress?.(pass, f)); pass++; } while (S.dirty && S.an);
+}
+async function measureOnce(progress) {
   S.measuring = true; S.dirty = false; paintReadout();
   const id = ++S.measId, p = structuredClone(S.p); p.listen = null;
   try {
-    const r = await ask(id, { type: "measure", id, p });
+    const r = await ask(id, { type: "measure", id, p }, [], progress);
     S.meas = r; S.makeup = r.next;
     // cleaning the lows then matching loudness lifts the top; trim it back (cuts only, up to 4 dB, two passes per change)
     // target: level with the original; Clean up above 50 % sets 2.5–5 kHz up to 1 dB under it
@@ -594,10 +604,9 @@ async function measure() {
       S.trimPasses++; S.dirty = true;
     }
     S.p = resolve(); S.node?.port.postMessage({ type: "params", p: S.p }); postAB();
-  } catch (e) { toast(`Couldn't measure: ${esc(e.message)}`, true); }
+  } catch (e) { toast(`Couldn't measure: ${esc(e.message)}`, true); S.dirty = false; }
   S.measuring = false;
   paintAll();
-  if (S.dirty) measure();
 }
 
 // ---------------------------------------------------------------- loading a song
@@ -647,22 +656,39 @@ async function ensureAudio(sr) {
   S.node.connect(S.anP, 1);
 }
 
+/** The loading card: one number from opening the file to final measurements (100 % = everything measured). */
+const load = {
+  pct: 0, timer: 0,
+  show() { $("drop").hidden = false; $("chooser").hidden = true; $("loading").hidden = false; $("load-msg").textContent = ""; this.set(0, "Reading the file…"); },
+  set(p, stage) {
+    this.pct = p === 0 ? 0 : Math.max(this.pct, p); // never goes backwards (0 = a fresh start)
+    const v = Math.round(this.pct);
+    $("load-pct").textContent = `${v}%`; $("load-prog").querySelector("i").style.width = `${this.pct}%`; $("load-prog").setAttribute("aria-valuenow", v);
+    if (stage) $("load-stage").textContent = stage;
+  },
+  /** Creeps from where it is toward `to` while something without its own progress runs (about `sec` seconds). */
+  creep(to, sec) { this.stopCreep(); const from = this.pct, t0 = performance.now(); this.timer = setInterval(() => this.set(from + (to - from) * (1 - Math.exp(-(performance.now() - t0) / (sec * 400)))), 120); },
+  stopCreep() { clearInterval(this.timer); },
+  done() { this.stopCreep(); this.set(100, "Ready."); setTimeout(() => { $("drop").hidden = true; $("loading").hidden = true; $("chooser").hidden = false; }, 350); },
+  fail(msg) { this.stopCreep(); $("loading").hidden = true; $("chooser").hidden = false; $("load-msg").textContent = msg; },
+};
+
 async function openFile(file) {
   if (!file) return;
-  const drop = $("drop"), prog = $("load-prog"), msg = $("load-msg"), bar = prog.querySelector("i");
-  drop.hidden = false; prog.hidden = false; bar.style.width = "8%"; msg.textContent = `Reading ${file.name}…`;
+  load.show();
   try {
     stop();
     const ab = await file.arrayBuffer();
     const sr = sniffRate(ab);
     await ensureAudio(sr);
-    bar.style.width = "25%"; msg.textContent = "Decoding…";
+    load.set(4, "Decoding…");
     const buf = await S.ctx.decodeAudioData(ab);
     if (buf.duration > 15 * 60) throw new Error("That song is over 15 minutes.");
     const l = buf.getChannelData(0), r = buf.numberOfChannels > 1 ? buf.getChannelData(1) : buf.getChannelData(0);
     const N = 900, step = Math.max(1, Math.floor(l.length / N)), peaks = new Float32Array(N); let mx = 1e-9;
     for (let i = 0; i < N; i++) { let pk = 0; for (let j = i * step; j < Math.min(l.length, (i + 1) * step); j += 8) { const a = Math.abs(l[j] + r[j]) * 0.5; if (a > pk) pk = a; } peaks[i] = pk; if (pk > mx) mx = pk; }
-    bar.style.width = "45%"; msg.textContent = "Listening to the whole song…";
+    // 1. the whole track, once (spectrum, loudness, mud, boom, fizz…)
+    load.set(8, "Listening to the whole track…"); load.creep(24, 2);
     const res = await ask("analysis", { type: "load", l: new Float32Array(l), r: new Float32Array(r), sr: buf.sampleRate });
     S.buf = buf; S.offset = 0; S.name = file.name; S.peaks = peaks.map((v) => v / mx);
     S.an = res.an; S.file = file;
@@ -672,25 +698,29 @@ async function openFile(file) {
     MACROS.forEach(([k]) => (S.macros[k] = 50));
     S.auto = autoBase(S.an, S.source, S.songType);
     S.p = resolve();
-    S.node.port.postMessage({ type: "params", p: S.p }); postAB();
     document.title = `${file.name} · Polish`;
     $("fname").textContent = file.name;
     $("fmeta").textContent = `${(buf.sampleRate / 1000).toFixed(1)} kHz · ${fmtTime(buf.duration)} · ${buf.numberOfChannels > 1 ? "stereo" : "mono"} · ${S.an.lufs.toFixed(1)} LUFS · ${S.an.tp > 0 ? "+" : ""}${S.an.tp.toFixed(1)} dBTP`;
+    paintAll(); drawWave();
+    // 2. vocals or not (decides Vocal focus before anything is measured)
+    load.set(25, "Checking for vocals…"); load.creep(52, 18);
+    await checkVocals(file, false);
+    S.p = resolve();
+    S.node.port.postMessage({ type: "params", p: S.p }); postAB();
+    // 3. set itself and measure the result, including the passes that keep the top steady
+    load.stopCreep(); load.set(55, "Setting itself and measuring the result…");
+    await measure((pass, f) => load.set(55 + Math.min(44, ((pass + f) / 3) * 45)));
     $("play").disabled = false; $("export").disabled = false;
-    drop.hidden = true; prog.hidden = true; msg.textContent = "";
     $("drop-close").hidden = false; $("drop-h").textContent = "Drop another song";
-    changed(false);
-    drawWave();
-    measure();
-    checkVocals(file);
+    paintAll();
+    load.done();
   } catch (e) {
-    prog.hidden = true;
-    msg.textContent = `Couldn't open it: ${e.message || e}`;
+    load.fail(`Couldn't open it: ${e.message || e}`);
   }
 }
 
 /** Asks Admin whether the song has vocals (Demucs, ~15–30 s); with none, Source switches to Instrumental. */
-async function checkVocals(file) {
+async function checkVocals(file, remeasure = true) {
   const id = ++S.vocalCheck;
   paintAll();
   try {
@@ -698,14 +728,14 @@ async function checkVocals(file) {
     const r = await res.json();
     if (id !== S.vocalCheck || S.file !== file) return; // a newer song took over
     if (!res.ok) throw new Error(r.error || res.statusText);
-    if (!r.available) { S.vocalCheck = 0; paintAll(); return; }
+    if (!r.available) { S.vocalCheck = 0; if (remeasure) paintAll(); return; }
     S.vocals = r.hasVocals; S.vocalDb = r.vocalDb;
     if (!r.hasVocals && (S.source === "full" || S.source === "vocals")) { S.source = "inst"; S.sourceAuto = true; S.auto = autoBase(S.an, S.source, S.songType); }
-    changed();
+    if (remeasure) changed(); else S.p = resolve();
     if (!r.hasVocals) toast("No vocals found: treated as an instrumental (Vocal focus off).");
   } catch (e) {
     if (id !== S.vocalCheck) return;
-    S.vocalCheck = 0; paintAll();
+    S.vocalCheck = 0; if (remeasure) paintAll();
     toast(`Couldn't check for vocals: ${esc(e.message)}`, true);
   }
 }
@@ -840,7 +870,7 @@ function init() {
   // drag and drop anywhere
   const drop = $("drop");
   addEventListener("dragover", (e) => { e.preventDefault(); drop.hidden = false; drop.classList.add("over"); });
-  addEventListener("dragleave", (e) => { if (e.relatedTarget === null) { drop.classList.remove("over"); if (S.an) drop.hidden = true; } });
+  addEventListener("dragleave", (e) => { if (e.relatedTarget === null) { drop.classList.remove("over"); if (S.an && $("loading").hidden) drop.hidden = true; } });
   addEventListener("drop", (e) => { e.preventDefault(); drop.classList.remove("over"); const f = e.dataTransfer.files[0]; if (f) openFile(f); else if (S.an) drop.hidden = true; });
 
   // keys
@@ -851,7 +881,7 @@ function init() {
     else if ((e.key === "b" || e.key === "B") && S.an) setAB(S.ab ? 0 : 1);
     else if (e.key === "ArrowLeft" && S.buf && !onCtl) seek(position() - 5);
     else if (e.key === "ArrowRight" && S.buf && !onCtl) seek(position() + 5);
-    else if (e.key === "Escape" && S.an) drop.hidden = true;
+    else if (e.key === "Escape" && S.an && $("loading").hidden) drop.hidden = true;
   });
   addEventListener("resize", () => { drawSpectrum(); drawToneMini(); drawWave(); });
   // light/dark follows the Mac (as Admin does): re-read the colours and redraw
