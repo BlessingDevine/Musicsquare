@@ -205,7 +205,7 @@ const A0 = (-135 * Math.PI) / 180, A1 = (135 * Math.PI) / 180;
 const knobEls = new Map();
 function knobHTML(d) {
   return `<div class="knob" data-path="${d.path}" role="slider" tabindex="0" aria-label="${esc(d.label)}">
-    <svg viewBox="0 0 44 44" aria-hidden="true"><path d="${arcPath(A0, A1)}" stroke="#2a2d32" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+    <svg viewBox="0 0 44 44" aria-hidden="true"><path class="track" d="${arcPath(A0, A1)}" stroke-width="3.5" fill="none" stroke-linecap="round"/>
       <path class="arc" stroke="var(--c)" stroke-width="3.5" fill="none" stroke-linecap="round"/>
       <line class="ptr" x1="22" y1="22" x2="22" y2="10" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/></svg>
     <span class="lb">${esc(d.label)}</span><span class="vl"></span></div>`;
@@ -282,7 +282,7 @@ function summaries(p) {
     low: { sum: on("low") ? `Mono ${Math.round(p.low.mono * 100)} % below ${p.low.monoBelow} Hz${p.low.boomCut > 0.1 ? ` · boom −${p.low.boomCut.toFixed(1)} dB` : ""}` : "Off", sub: "Tighter, mono low end", act: on("low") ? clamp(p.low.mono * 0.4 + stat("boom") / 2, 0, 1) : 0 },
     tone: { sum: on("tone") ? toneText(p) : "Off", sub: "Balanced tone overall", act: on("tone") ? clamp((p.tone.gains.reduce((a, g) => a + Math.abs(g), 0) * p.tone.amount) / 6, 0, 1) : 0 },
     mud: { sum: !on("mud") ? "Off" : p.mud.depth > 0.1 ? `Up to −${p.mud.depth.toFixed(1)} dB at ${hz(p.mud.freq)}` : "No mud problem found", sub: "Less boxy low mids", act: on("mud") ? clamp(stat("mud") / 1.5, 0, 1) : 0 },
-    vocal: { sum: !on("vocal") ? (S.vocals === false ? "Off: no vocals in this song" : S.source !== "full" && S.source !== "vocals" ? "Off: no vocals in this source" : "Off") : `Presence ${sdb(p.vocal.presence)} at ${hz(p.vocal.freq)}${p.vocal.tail > 0.1 ? ` · tails −${p.vocal.tail.toFixed(1)} dB` : ""}`, sub: "Voice forward, drier", act: on("vocal") ? clamp(Math.abs(p.vocal.presence) / 3 + stat("tail") / 2, 0, 1) : 0 },
+    vocal: { sum: !on("vocal") ? (S.vocals === false ? "Off: no vocals in this song" : S.source !== "full" && S.source !== "vocals" ? "Off: no vocals in this source" : "Off") : [Math.abs(p.vocal.presence) > 0.05 ? `Presence ${sdb(p.vocal.presence)} at ${hz(p.vocal.freq)}` : "", p.vocal.tail > 0.1 ? `Reverb tails −${p.vocal.tail.toFixed(1)} dB between phrases` : ""].filter(Boolean).join(" · ") || "Nothing to change", sub: "Voice forward, drier", act: on("vocal") ? clamp(Math.abs(p.vocal.presence) / 3 + stat("tail") / 2, 0, 1) : 0 },
     fizz: { sum: !on("fizz") ? "Off" : `Up to −${p.fizz.max.toFixed(1)} dB at ${hz(p.fizz.freq)}${p.fizz.band2 ? ` · −${p.fizz.max2.toFixed(1)} dB at ${hz(p.fizz.freq2)}` : ""}`, sub: "Calmer harsh top end", act: on("fizz") ? clamp((stat("fizz") + stat("fizz2")) / 1.5, 0, 1) : 0 },
     air: { sum: !on("air") ? "Off" : p.air.air > 0.1 || p.air.sparkle > 0 ? `${sdb(p.air.air)} above ${hz(p.air.freq)}${p.air.sparkle > 0 ? ` · sparkle ${Math.round(p.air.sparkle * 100)} %` : ""}` : "No air added", sub: "Open top end", act: on("air") ? clamp(Math.max(0, p.air.air) / 3 + p.air.sparkle, 0, 1) : 0 },
     punch: { sum: !on("punch") ? "Off" : p.punch.attack !== 0 || p.punch.sustain !== 0 ? `Attack ${sdb(p.punch.attack)}${p.punch.sustain ? ` · sustain ${sdb(p.punch.sustain)}` : ""}` : "Dynamics left alone", sub: "Snappier drums", act: on("punch") ? clamp(stat("punch"), 0, 1) : 0 },
@@ -491,7 +491,7 @@ function drawSpectrum() {
   const orig = live ? smooth(liveCurve(S.anO, S.binsO).map((v, i) => v + tilt(fs[i])), 2) : longOrig;
   let ref = 0, nref = 0; fs.forEach((f, i) => { if (f >= 100 && f <= 10000) { ref += longOrig[i]; nref++; } }); ref /= nref;
   const y = (v) => clamp(((8 - (v - ref)) / 40) * (H - padB), 0, H - padB);
-  g.strokeStyle = "rgb(255 255 255 / .05)"; g.lineWidth = 1; g.fillStyle = cssVar("--faint"); g.font = `10px ${cssVar("--mono")}`; g.textAlign = "center";
+  g.strokeStyle = cssVar("--grid"); g.lineWidth = 1; g.fillStyle = cssVar("--faint"); g.font = `10px ${cssVar("--mono")}`; g.textAlign = "center";
   for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) { g.beginPath(); g.moveTo(x(f), 0); g.lineTo(x(f), H - padB); g.stroke(); g.fillText(f >= 1000 ? `${f / 1000}k` : f, x(f), H - 4); }
   for (let v = -30; v <= 8; v += 6) { g.beginPath(); g.moveTo(0, y(ref + v)); g.lineTo(W, y(ref + v)); g.stroke(); }
   // zones: where each module works, stronger when it does more
@@ -506,11 +506,11 @@ function drawSpectrum() {
   if (polVals) {
     const pol = smooth(polVals.map((v, i) => v + tilt(fs[i])), 2);
     trace(pol); g.lineTo(W, H - padB); g.lineTo(0, H - padB); g.closePath();
-    const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, "rgb(201 236 63 / .13)"); gr.addColorStop(1, "rgb(201 236 63 / 0)"); g.fillStyle = gr; g.fill();
-    trace(pol); g.strokeStyle = cssVar("--lime"); g.lineWidth = 2; g.lineJoin = "round"; g.stroke();
+    const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, cssVar("--lime")); gr.addColorStop(1, "transparent"); g.fillStyle = gr; g.globalAlpha = 0.28; g.fill(); g.globalAlpha = 1;
+    trace(pol); g.strokeStyle = cssVar("--lime-line"); g.lineWidth = 2; g.lineJoin = "round"; g.stroke();
   }
-  trace(orig); g.strokeStyle = "#8a9099"; g.lineWidth = 1.4; g.stroke();
-  g.textAlign = "left"; g.font = `10px ${cssVar("--mono")}`; g.fillStyle = live ? cssVar("--lime") : cssVar("--faint");
+  trace(orig); g.strokeStyle = cssVar("--trace-orig"); g.lineWidth = 1.4; g.stroke();
+  g.textAlign = "left"; g.font = `10px ${cssVar("--mono")}`; g.fillStyle = live ? cssVar("--lime-line") : cssVar("--faint");
   g.fillText(live ? "● LIVE" : "WHOLE SONG", 8, 14);
   // tone match EQ, dashed, ×2, around a baseline low in the panel
   const tc = toneCurve(fs, p), base = (H - padB) * 0.74, sc = (2 * (H - padB)) / 40;
@@ -522,7 +522,7 @@ function drawToneMini() {
   const c = $("tone-mini"); if (!c || !S.an) return;
   const [g, W, H] = canvasCtx(c), fs = S.an.spec.f, tc = toneCurve(fs, S.p);
   const x = (f) => (Math.log(f / 20) / Math.log(1000)) * W, y = (v) => H / 2 - (v / 4) * (H / 2 - 6);
-  g.strokeStyle = "rgb(255 255 255 / .07)"; g.beginPath(); g.moveTo(0, H / 2); g.lineTo(W, H / 2); g.stroke();
+  g.strokeStyle = cssVar("--grid"); g.beginPath(); g.moveTo(0, H / 2); g.lineTo(W, H / 2); g.stroke();
   for (const f of [100, 1000, 10000]) { g.beginPath(); g.moveTo(x(f), 0); g.lineTo(x(f), H); g.stroke(); }
   g.beginPath(); fs.forEach((f, i) => (i ? g.lineTo(x(f), y(tc[i])) : g.moveTo(x(f), y(tc[i]))));
   g.strokeStyle = cssVar("--c-tone"); g.lineWidth = 2; g.stroke();
@@ -533,13 +533,13 @@ function drawWave() {
   const [g, W, H] = canvasCtx(c);
   if (!S.peaks || !S.buf) return;
   const n = S.peaks.length, pos = position() / S.buf.duration, bw = W / n;
-  const lime = cssVar("--lime");
+  const lime = cssVar("--lime-line"), rest = cssVar("--wave-off");
   for (let i = 0; i < n; i++) {
     const h = Math.max(1, S.peaks[i] * (H - 8));
-    g.fillStyle = i / n < pos ? lime : "#3a3e44";
+    g.fillStyle = i / n < pos ? lime : rest;
     g.fillRect(i * bw, (H - h) / 2, Math.max(1, bw - 0.5), h);
   }
-  g.fillStyle = "#fff"; g.fillRect(pos * W - 0.75, 0, 1.5, H);
+  g.fillStyle = cssVar("--ink"); g.fillRect(pos * W - 0.75, 0, 1.5, H);
   $("time").textContent = `${fmtTime(position())} / ${fmtTime(S.buf.duration)}`;
   $("wave").setAttribute("aria-valuenow", Math.round(pos * 100));
 }
@@ -854,6 +854,8 @@ function init() {
     else if (e.key === "Escape" && S.an) drop.hidden = true;
   });
   addEventListener("resize", () => { drawSpectrum(); drawToneMini(); drawWave(); });
+  // light/dark follows the Mac (as Admin does): re-read the colours and redraw
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { cssCache.clear(); paintAll(); drawWave(); });
 
   buildMods();
   paintAll();
