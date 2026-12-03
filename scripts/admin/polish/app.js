@@ -1,7 +1,7 @@
 // Squaredrum Polish: the page. Opens a song, has the worker listen to it, turns what it found into settings
 // (auto), lets you push them (Fix, macros, Pro knobs), plays it live through the worklet with seamless A/B,
 // re-measures the result in the background, and exports through Admin (which asks where to save).
-import { Biquad, biquadDb, CHAR_SCALE, defaultParams, restrain, TONE_BANDS, TOP_SHELF, withTopTrim } from "./dsp.js";
+import { Biquad, biquadDb, CHAR_SCALE, defaultParams, RESO_MAX, restrain, TONE_BANDS, TOP_SHELF, withTopTrim } from "./dsp.js";
 
 const $ = (id) => document.getElementById(id);
 const TOKEN = window.POLISH_TOKEN;
@@ -33,11 +33,11 @@ const TYPES = {
   rock: { name: "Rock & Pop-Punk", mud: 1.2, fizz: 1.2, punch: 0.4, punchBand: "snare", note: "Cleaner guitar low mids, calmer cymbals." },
   metal: { name: "Metal & Heavy", mud: 1.4, fizz: 1.3, band2: true, airScale: 0, punch: 0.5, punchBand: "snare", level: 1.2, note: "Strong mud and fizz control, a steady level." },
   country: { name: "Acoustic, Folk & Country", mud: 1.1, air: 0.3, tail: 0.8, punch: -1, level: 0.5, presence: 0.3, note: "Boxy guitar opened up, shorter reverb tails, dynamics kept." },
-  ballad: { name: "Ballad & Piano", level: 0.4, punch: -1, presence: 0.3, air: 0.3, note: "Dynamics protected; only a gentle cleanup." },
+  ballad: { name: "Ballad & Piano", level: 0.4, punch: -1, presence: 0.3, air: 0.3, reso: 0.6, note: "Dynamics protected; only a gentle cleanup." },
   lounge: { name: "Lounge & Downtempo", tilt: 0.6, mud: 0.5, boom: 0.5, tone: 0.6, level: 0.4, punch: -1, widthKeep: true, note: "Warm and deep by design: a light tidy-up of the lows only, dynamics kept." },
-  lofi: { name: "Lo-fi & Chill", airScale: 0, fizz: 0.5, tone: 0.5, punch: -1, char: "tape", note: "The dull top is the style: only the lows get cleaned, with Tape added." },
-  cinematic: { name: "Cinematic & Orchestral", level: 0.15, tail: 0, punch: -1, tone: 0.5, stab: 0, widthKeep: true, note: "Dynamics and the hall protected. Only mud and harsh peaks are touched." },
-  jazz: { name: "Jazz, Blues & Vintage", warmth: 0.05, width: -0.05, punch: -1, level: 0.4, tone: 0.6, char: "tube", note: "Warm and natural, a slightly narrow image, Tube." },
+  lofi: { name: "Lo-fi & Chill", airScale: 0, fizz: 0.5, tone: 0.5, punch: -1, noise: 0, char: "tape", note: "The dull top is the style: only the lows get cleaned, with Tape added." },
+  cinematic: { name: "Cinematic & Orchestral", level: 0.15, tail: 0, punch: -1, tone: 0.5, stab: 0, reso: 0.6, widthKeep: true, note: "Dynamics and the hall protected. Only mud and harsh peaks are touched." },
+  jazz: { name: "Jazz, Blues & Vintage", warmth: 0.05, width: -0.05, punch: -1, level: 0.4, tone: 0.6, noise: 0.7, reso: 0.6, char: "tube", note: "Warm and natural, a slightly narrow image, Tube." },
   ambient: { name: "Ambient & Atmospheric", light: 0.6, stab: 0, tail: 0, level: 0.3, punch: -1, widthKeep: true, note: "A light touch. Width and movement are part of the style." },
 };
 const SOURCES = [["full", "Full mix"], ["vocals", "Vocals"], ["beat", "Beat"], ["bass", "Bass"], ["inst", "Instrumental"]];
@@ -74,6 +74,13 @@ function autoBase(an, source, typeId) {
   const T = TYPES[typeId] ?? TYPES.custom, p = defaultParams();
   // de-clip: the worker found where the loudest samples pile up against a wall (an.clip). No wall: nothing to rebuild.
   p.declip.peak = an.clip.peak; p.declip.depth = an.clip.found ? an.clip.depth : 0;
+  // de-noise: the hiss floor the worker learned from the song's silences (an.noise). No silence to learn from, or a
+  // floor too low to hear: nothing to take out. 8 dB is what Balanced takes off it (Fix and Clean up scale that).
+  const nz = an.noise ?? { found: false };
+  p.denoise.floor = nz.found ? nz.floor : null;
+  p.denoise.amount = nz.found && !nz.low ? 8 * (T.noise ?? 1) : 0;
+  // reso: resolve() picks the tones the worker heard ringing (an.reso), from the From knob up
+  p.reso.depth = T.reso ?? 1;
   // low tighten
   p.low.hp = an.sub > -8 ? 32 : 25;
   p.low.monoBelow = T.monoBelow ?? 120;
@@ -134,9 +141,12 @@ function autoBase(an, source, typeId) {
   if (T.stab !== undefined) p.stereo.stabilize *= T.stab;
   if (T.widthKeep) p.stereo.width = Math.max(1, p.stereo.width);
   if (T.punchBand) p.punch.band = T.punchBand;
-  if (T.light) { const k = T.light; p.low.boomCut *= k; p.mud.depth *= k; p.fizz.max *= k; p.fizz.max2 *= k; p.tone.amount *= k; p.vocal.presence *= k; p.air.air *= k; }
+  if (T.light) { const k = T.light; p.low.boomCut *= k; p.mud.depth *= k; p.fizz.max *= k; p.fizz.max2 *= k; p.tone.amount *= k; p.vocal.presence *= k; p.air.air *= k; p.denoise.amount *= k; p.reso.depth *= k; }
   return p;
 }
+
+/** Reso's tones: what the worker heard ringing from `from` up, strongest first, as many as the engine has bells for. */
+const ringNodes = (an, from) => (an.reso?.nodes ?? []).filter((n) => n.f >= from).slice(0, RESO_MAX).map(({ f, cut, thr, span, whistle }) => ({ f, cut, thr, span, whistle }));
 
 /** Auto, scaled by Fix and the macros, with your own knob changes on top. */
 function resolve(withTrim = true) {
@@ -145,6 +155,7 @@ function resolve(withTrim = true) {
   const ck = k * M("cleanup"), cl = k * M("clarity");
   p.low.boomCut *= ck; p.low.mono = clamp(p.low.mono * Math.min(1.25, Math.sqrt(ck)), 0, 1);
   p.mud.depth *= ck; p.fizz.max *= ck; p.fizz.max2 *= ck;
+  p.denoise.amount = Math.min(12, p.denoise.amount * ck); p.reso.depth *= ck; // hiss and ringing are cleaning too
   p.tone.amount = clamp(p.tone.amount * k, 0, 1.5);
   p.vocal.tail *= cl;
   // Clarity and Punch add nothing at 50 %. Above: presence (if there's a voice) + air, or attack on the hits.
@@ -160,6 +171,7 @@ function resolve(withTrim = true) {
   p.warmth.character = S.character;
   restrain(p, S.restraint); // a full, warm song: the low-end cuts held back so the polish doesn't thin it
   for (const [path, v] of Object.entries(S.over)) setP(p, path, v);
+  p.reso.nodes = ringNodes(S.an, p.reso.from); // (after your changes: From is a knob)
   if (withTrim) withTopTrim(p, S.topTrim); // keep the top steady: cuts the worker found by measuring
   p.out.makeup = S.makeup;
   p.listen = S.listen;
@@ -176,6 +188,10 @@ const F = {
 };
 const MODS = [
   { id: "declip", name: "De-clip", c: "--c-clip", listen: "declip", knobs: [kn("declip.depth", "Reach", 0, 3, "reach"), kn("declip.amount", "Amount", 0, 1, "pct")] },
+  { id: "denoise", name: "De-noise", c: "--c-noise", listen: "denoise", knobs: [
+      kn("denoise.amount", "Amount", 0, 18, "dbu"), kn("denoise.thresh", "Threshold", -6, 6, "db"), kn("denoise.from", "From", 1000, 6000, "hz", { log: true })] },
+  { id: "reso", name: "Reso", c: "--c-reso", listen: "reso", knobs: [
+      kn("reso.depth", "Depth", 0, 2, "pct"), kn("reso.q", "Sharpness", 6, 24, "q"), kn("reso.sens", "Sensitivity", -6, 6, "db"), kn("reso.from", "From", 1000, 6000, "hz", { log: true })] },
   { id: "low", name: "Low tighten", c: "--c-low", listen: "low", knobs: [
       kn("low.hp", "HP sub", 15, 120, "hz", { log: true }), kn("low.monoBelow", "Mono below", 60, 250, "hz", { log: true }), kn("low.mono", "Mono", 0, 1, "pct"),
       kn("low.boomCut", "Boom cut", 0, 8, "dbu"), kn("low.boomFreq", "Boom freq", 40, 140, "hz", { log: true }), kn("low.boomThresh", "Boom thresh", -50, 0, "dbu")],
@@ -218,7 +234,7 @@ const LUFS_HTML = `<div class="lufs" id="lufs" role="img" aria-label="Loudness o
   <div class="lrow"><span class="lk">IN</span><div class="ltrack"><i id="lufs-in"></i><u id="lufs-in-m" hidden></u><b class="ltarget" hidden></b></div><span class="lnum num" id="lufs-in-n">—</span></div>
   <div class="lrow"><span class="lk">OUT</span><div class="ltrack"><i id="lufs-out"></i><u id="lufs-out-m" hidden></u><b class="ltarget" hidden></b></div><span class="lnum num" id="lufs-out-n">—</span></div>
   <div class="lcap" id="lufs-cap">LUFS</div></div>`;
-const LISTEN_OF = { declip: "declip", low: "low", mud: "mud", vocal: "vocal", fizz: "fizz", fizz2: "fizz" }; // which module each Listen belongs to
+const LISTEN_OF = { declip: "declip", denoise: "denoise", reso: "reso", low: "low", mud: "mud", vocal: "vocal", fizz: "fizz", fizz2: "fizz" }; // which module each Listen belongs to
 function knobHTML(d) {
   return `<div class="knob" data-path="${d.path}" role="slider" tabindex="0" aria-label="${esc(d.label)}" aria-valuemin="${d.min}" aria-valuemax="${d.max}">
     <svg viewBox="0 0 44 44" aria-hidden="true"><path class="track" d="${arcPath(A0, A1)}" stroke-width="3.5" fill="none" stroke-linecap="round"/>
@@ -265,7 +281,7 @@ function buildMods() {
       ${m.noToggle ? "" : `<button type="button" class="tog" role="switch" data-on="${m.id}" aria-checked="true" aria-label="${esc(m.name)} on"></button>`}</h3>`;
     if (!pro) return `<article class="panel mod" data-mod="${m.id}" style="--c:var(${m.c})">${head}<div class="body"><div class="sum"></div><div class="sub2"></div>${m.id === "out" ? LUFS_HTML : `<div class="bar"><i></i></div>`}</div></article>`;
     const opts = (m.opts ?? []).map((o) => `<div class="seg" role="group" data-opt="${o.path}">${o.items.map(([v, t]) => `<button type="button" data-v='${JSON.stringify(v)}'>${esc(t)}</button>`).join("")}</div>`).join("");
-    const vm = ["declip", "low", "mud", "vocal", "fizz", "punch", "stereo", "level", "out"].includes(m.id) ? `<div class="vmeter" aria-hidden="true"><i></i></div>` : "";
+    const vm = ["declip", "denoise", "reso", "low", "mud", "vocal", "fizz", "punch", "stereo", "level", "out"].includes(m.id) ? `<div class="vmeter" aria-hidden="true"><i></i></div>` : "";
     return `<article class="panel mod" data-mod="${m.id}" style="--c:var(${m.c})">${head}${vm}<div class="body">
       ${m.id === "out" ? LUFS_HTML : ""}
       ${m.mini ? `<canvas class="mini" id="tone-mini" aria-hidden="true"></canvas>` : ""}
@@ -296,6 +312,12 @@ function buildMods() {
 // ---------------------------------------------------------------- notes and summaries
 
 function stat(key) { const s = S.meas?.stats; return s && s.n ? s[key] / s.n : 0; }
+/** The share of the song De-noise was at work on (its cut past half its Amount), by the last measurement. */
+function noiseShare() { const s = S.meas?.stats; return s && s.n ? (s.noiseOn ?? 0) / s.n : 0; }
+const share = (x) => `${x < 0.0995 ? (x * 100).toFixed(1) : Math.round(x * 100)} %`;
+/** The most Reso eases any one tone by (dB). */
+const resoDeepest = (p) => Math.min(9, Math.max(0, ...p.reso.nodes.map((n) => n.cut)) * p.reso.depth);
+const listed = (a) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a[a.length - 1]}`);
 
 function toneText(p) {
   const g = TONE_BANDS.map((f, i) => [f, p.tone.gains[i] * p.tone.amount]).filter(([, v]) => Math.abs(v) >= 0.2).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 2);
@@ -307,7 +329,13 @@ function summaries(p) {
   const eff = p.warmth.drive * (CHAR_SCALE[p.warmth.character] ?? 0);
   const clip = S.an.clip, st = S.meas?.stats, tops = st ? st.declip / (S.an.dur / 60) : 0; // flat tops rebuilt a minute
   const tgt = p.out.match === "target", loud = S.an.lufs > p.out.target + 0.05;
+  const nz = S.an.noise ?? { found: false }, busy = noiseShare(), tones = p.reso.nodes, deepest = resoDeepest(p);
   return {
+    denoise: { sum: !on("denoise") ? "Off" : !nz.found ? "No silence to learn the hiss from" : p.denoise.amount < 0.05 ? (nz.low ? "Hiss too low to hear" : "Hiss left alone") : `Hiss −${p.denoise.amount.toFixed(1)} dB from ${hz(p.denoise.from)} up`,
+      sub: S.engaged.denoise && st ? `At work ${share(busy)} of the song` : "Hiss lowered in the gaps", act: S.engaged.denoise ? clamp(0.08 + busy * 4, 0, 1) : 0 },
+    reso: { sum: !on("reso") ? "Off" : !tones.length ? ((S.an.reso?.nodes ?? []).length ? `Nothing ringing from ${hz(p.reso.from)} up` : "No ringing tones found") : p.reso.depth < 0.01 ? "Ringing left alone"
+        : `Up to −${deepest.toFixed(1)} dB at ${tones.slice(0, 2).map((n) => hz(n.f)).join(" and ")}${tones.length > 2 ? ` + ${tones.length - 2} more` : ""}`,
+      sub: "Ringing tones eased", act: S.engaged.reso ? clamp(0.08 + stat("reso") / 1.5, 0, 1) : 0 },
     declip: { sum: !on("declip") || p.declip.amount === 0 ? "Off" : !clip.found && p.declip.depth < 0.01 ? "No clipped peaks found" : !st ? "Rebuilds clipped peaks" : st.declip ? `${Math.round(tops)} flat tops a minute rebuilt, up to +${st.declipMax.toFixed(1)} dB` : "No flat tops at this reach",
       sub: "Clipped peaks rebuilt", act: on("declip") ? clamp(tops / 200, 0, 1) : 0 },
     low: { sum: on("low") ? `Mono ${Math.round(p.low.mono * 100)} % below ${p.low.monoBelow} Hz${p.low.boomCut > 0.1 ? ` · boom −${p.low.boomCut.toFixed(1)} dB` : ""}` : "Off", sub: "Tighter, mono low end", act: on("low") ? clamp(p.low.mono * 0.4 + stat("boom") / 2, 0, 1) : 0 },
@@ -346,6 +374,24 @@ function notes(p, an) {
     if (an.clip.found) add("--c-clip", `Clipped peaks: the loudest samples pile up against a wall at ${num(an.clip.level)} dBFS${an.clip.sharp ? "" : ", blurred the way MP3 leaves them"}.${did || " De-clip rebuilds the flat tops."}`);
     else if (p.declip.depth >= 0.01) add("--c-clip", `No wall of clipped peaks was found, but De-clip is set to reach ${p.declip.depth.toFixed(2)} dB under the peak.${did}`);
     else add("--c-clip", "No clipped peaks found: the loudest samples thin out smoothly toward the peak, so De-clip has nothing to rebuild.");
+  }
+  if (p.denoise.on) {
+    const nz = an.noise ?? { found: false }, lvl = nz.found ? `${num(nz.level)} dBFS, ${Math.round(-nz.rel)} dB under the song` : "";
+    if (!nz.found) add("--c-noise", "No silence to learn the hiss from: this song never stops for the half second De-noise needs to hear its hiss alone, so it is left as it is.");
+    else if (p.denoise.amount >= 0.05) {
+      const at = nz.where.slice(0, 2).map(([a]) => fmtTime(a)), busy = noiseShare();
+      add("--c-noise", `Hiss: when the music stops, a steady hiss is left at ${lvl} (heard alone around ${at.join(" and ")}). De-noise takes ${p.denoise.amount.toFixed(1)} dB off it from ${hz(p.denoise.from)} up, only where nothing louder covers it.${S.meas ? ` It is at work ${share(busy)} of the song.` : ""}`);
+    } else if (nz.low) add("--c-noise", `The hiss between the notes sits at ${lvl}: too low to hear, so De-noise leaves it alone.`);
+    else if (T.noise === 0) add("--c-noise", `Hiss found at ${lvl}. In this song type the hiss is part of the sound, so De-noise leaves it. Raise its Amount in Pro to lower it anyway.`);
+    else add("--c-noise", `Hiss found at ${lvl}. De-noise is set to leave it (Amount 0).`);
+  }
+  if (p.reso.on && p.reso.depth >= 0.01) {
+    const t = p.reso.nodes, all = an.reso?.nodes ?? [];
+    if (t.length) {
+      const whistles = t.every((n) => n.whistle);
+      add("--c-reso", `Ringing: ${listed(t.map((n) => `${n.whistle ? "a whistle at " : ""}${hz(n.f)}`))} ${t.length > 1 ? "stand" : "stands"} out of the song much of the time. Reso eases ${t.length > 1 ? "each" : "it"} by up to ${resoDeepest(p).toFixed(1)} dB, ${whistles ? "while it is there" : "only while it rings out"}.`);
+    } else if (all.length) add("--c-reso", `Nothing rings from ${hz(p.reso.from)} up (the tones found sit lower), so Reso has nothing to ease.`);
+    else add("--c-reso", "No ringing tones found: nothing stands out of the song as a narrow peak for long, so Reso has nothing to ease.");
   }
   if (p.level.on && p.level.amount > 0) {
     if (an.rise > 2) add("--c-level", `Level rose ${an.rise.toFixed(1)} LU over the song. Leveler turns down parts more than ${p.level.allowance.toFixed(1)} LU above its usual level, up to ${p.level.range.toFixed(1)} dB.`);
@@ -437,6 +483,8 @@ function engagedMap(p) {
   const eff = p.warmth.drive * (CHAR_SCALE[p.warmth.character] ?? 0);
   return {
     declip: p.declip.on && p.declip.amount > 0 && (S.an.clip.found || p.declip.depth >= 0.01),
+    denoise: p.denoise.on && p.denoise.amount >= 0.05 && !!p.denoise.floor,
+    reso: p.reso.on && p.reso.depth >= 0.01 && p.reso.nodes.length > 0,
     low: p.low.on && (p.low.mono > 0.01 || p.low.boomCut > 0.1 || p.low.hp > 20),
     tone: p.tone.on && ((p.tone.amount > 0 && p.tone.gains.some((g) => Math.abs(g) > 0.1)) || (p.tone.top ?? 0) < -0.1),
     mud: p.mud.on && p.mud.depth > 0.1,
@@ -453,7 +501,7 @@ function engagedMap(p) {
 
 /** Full scale (dB) of each module's live meter. */
 function meterMax(id, p) {
-  return { declip: 3, low: p.low.boomCut, mud: p.mud.depth, vocal: p.vocal.tail, fizz: Math.max(p.fizz.max, p.fizz.band2 ? p.fizz.max2 : 0), punch: Math.max(Math.abs(p.punch.attack), Math.abs(p.punch.sustain)), stereo: p.stereo.stabilize, level: p.level.range, out: 3 }[id] ?? 0;
+  return { declip: 3, denoise: p.denoise.amount, reso: resoDeepest(p), low: p.low.boomCut, mud: p.mud.depth, vocal: p.vocal.tail, fizz: Math.max(p.fizz.max, p.fizz.band2 ? p.fizz.max2 : 0), punch: Math.max(Math.abs(p.punch.attack), Math.abs(p.punch.sustain)), stereo: p.stereo.stabilize, level: p.level.range, out: 3 }[id] ?? 0;
 }
 
 /** While polished plays: a module lights up while it is cutting, and its meter shows how much. */
@@ -574,6 +622,7 @@ function drawSpectrum() {
   if (p.vocal.on && Math.abs(p.vocal.presence) > 0.1) zone(p.vocal.freq * 2 ** -0.45, p.vocal.freq * 2 ** 0.45, "--c-vocal", Math.abs(p.vocal.presence) / 12);
   if (p.fizz.on) zone(p.fizz.freq * 2 ** -0.3, Math.min(20000, p.fizz.freq * 2 ** 0.3), "--c-fizz", p.fizz.max / 30);
   if (p.fizz.on && p.fizz.band2) zone(p.fizz.freq2 * 2 ** -0.3, p.fizz.freq2 * 2 ** 0.3, "--c-punch", p.fizz.max2 / 30);
+  if (S.engaged.reso) for (const n of p.reso.nodes) zone(n.f * 2 ** -0.04, n.f * 2 ** 0.04, "--c-reso", 0.1 + (n.cut * p.reso.depth) / 30); // a thin line on each tone reso eases
   const trace = (vals) => { g.beginPath(); vals.forEach((v, i) => (i ? g.lineTo(x(fs[i]), y(v)) : g.moveTo(x(fs[i]), y(v)))); };
   const polVals = live ? liveCurve(S.anP, S.binsP) : S.meas ? S.meas.out.mid.map((v) => v + (S.makeup - S.meas.makeup)) : null;
   // Fair compare: the two curves at equal loudness, as you hear them, so what shows is the change in tone and not in volume

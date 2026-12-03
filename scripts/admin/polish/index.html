@@ -23,6 +23,7 @@
   --raise-sm:0 1px 0 rgb(255 255 255 / .8) inset, 0 0 0 1px var(--edge) inset, 0 6px 14px -8px rgb(17 18 20 / .2);
   --c-low:#17936a; --c-tone:#12937a; --c-mud:#6a4ae0; --c-vocal:#cf3d7b; --c-fizz:#d8402f; --c-air:#2a7fd6;
   --c-punch:#d4700f; --c-warmth:#b37f0c; --c-stereo:#0f8fa3; --c-level:#4a5ad8; --c-out:#2a2c30; --c-clip:#a23bb8;
+  --c-noise:#5b6b7d; --c-reso:#7d5f45;
   --grid:rgb(17 18 20 / .07); --trace-orig:#8b9098; --wave-off:rgb(17 18 20 / .16); --track:rgb(17 18 20 / .12);
   --sans:"Geist",-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
   --mono:"Geist Mono",ui-monospace,Menlo,monospace;
@@ -39,6 +40,7 @@
   --raise-sm:0 1px 0 rgb(255 255 255 / .05) inset, 0 0 0 1px var(--edge) inset, 0 6px 14px -8px rgb(0 0 0 / .6);
   --c-low:#3fcf9a; --c-tone:#6fe3c1; --c-mud:#9b7bff; --c-vocal:#ff79b0; --c-fizz:#ff5d4d; --c-air:#6cb8ff;
   --c-punch:#ff9a3d; --c-warmth:#f2b33d; --c-stereo:#3fd0e0; --c-level:#7b8cff; --c-out:#e6e8eb; --c-clip:#d98df0;
+  --c-noise:#a9b9cb; --c-reso:#d6b48f;
   --grid:rgb(255 255 255 / .06); --trace-orig:#8a9099; --wave-off:rgb(255 255 255 / .16); --track:rgb(255 255 255 / .12);
   color-scheme:dark}}
 *{box-sizing:border-box}
@@ -190,8 +192,10 @@ svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-widt
 
 /* modules */
 .mods{display:grid;gap:12px}
-.mods.simple{grid-template-columns:repeat(6,minmax(0,1fr))}
-@media (max-width:1100px){.mods.simple{grid-template-columns:repeat(3,minmax(0,1fr))}}
+/* 14 cards. Wide: seven a row. Narrower: five a row with Output two wide (15 cells, so every row is full); then three. */
+.mods.simple{grid-template-columns:repeat(7,minmax(0,1fr))}
+@media (max-width:1270px){.mods.simple{grid-template-columns:repeat(5,minmax(0,1fr))}.mods.simple .mod[data-mod=out]{grid-column:span 2}}
+@media (max-width:933px){.mods.simple{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .mods.pro{grid-template-columns:repeat(auto-fill,minmax(262px,1fr))}
 .mod{position:relative;padding:14px 15px 15px;border-radius:20px;transition:box-shadow .12s,background .3s}
 /* engaged = doing something on this song (tinted in its colour); idle = on but nothing to do; hot = cutting right now */
@@ -236,6 +240,7 @@ svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .knob.set .vl{color:var(--c);font-weight:500}
 .knob.dim{opacity:.35;pointer-events:none}
 .opts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center}
+.opts .seg{flex-wrap:wrap;flex-wrap:balance} /* (a row of choices wider than its card folds onto a second line instead of running out of the card; balance shares them evenly, two and two, where the browser knows it) */
 .opts .seg button{height:24px;font-size:12px;padding:0 9px}
 .opts .note{font-family:var(--mono);font-size:11px;color:var(--mute)}
 .mini{width:100%;height:84px;margin-top:8px;display:block}
@@ -378,6 +383,8 @@ kbd{font-family:var(--mono);font-size:11px;color:var(--mute);background:var(--gl
     <li><b>Pro</b> opens every control. A knob you turn stays yours until <b>Reset to auto</b>. Double-click a knob to send it back to auto.</li>
     <li><b>Listen</b> on a module plays only what that module works on.</li>
     <li><b>De-clip</b> rebuilds flat tops, where the loudest samples were cut off. It only acts when it finds that wall of clipped peaks; a song without one is left alone.</li>
+    <li><b>De-noise</b> lowers the hiss you hear when the music stops. It learns the hiss from the song's own silences and only touches what sits at that level. A song that never falls silent, or whose hiss is too low to hear, is left alone.</li>
+    <li><b>Reso</b> eases tones that ring out of the song as a narrow peak: a note that keeps poking out, or a high whistle. It trims a few dB on those frequencies only, and only while they ring.</li>
     <li><b>Loudness:</b> a song that comes in louder than <b>−14 LUFS</b> goes out at −14 (it is never turned up). The <b>Output</b> card shows both on its meter, live while it plays; <b>Fair compare</b> still plays both equally loud and draws both curves that way. Pro → Output changes the target, or matches the original instead. The ceiling is −1 dBTP.</li>
     <li><b>Change</b>, under the spectrum, is how far the sound moved on average at equal loudness. Under 0.5 dB is a light touch; over 1.5 dB is a lot.</li>
   </ul>

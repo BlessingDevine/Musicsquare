@@ -1,8 +1,9 @@
 // Squaredrum Polish: the processing chain, plain JS so the same code runs live (worklet.js, while you listen)
 // and offline (worker.js, to measure and to export). Stereo in, stereo out, sample by sample.
 //
-// Order: de-clip → low tighten → tone match → mud cut → vocal focus → de-fizz → air → punch → warmth → stereo → leveler
-//        → output gain / level (to the target loudness) → dry/wet → look-ahead limiter (ceiling dBTP, intersample-aware).
+// Order: de-clip → de-noise → reso → low tighten → tone match → mud cut → vocal focus → de-fizz → air → punch → warmth
+//        → stereo → leveler → output gain / level (to the target loudness) → dry/wet → look-ahead limiter (ceiling dBTP,
+//        intersample-aware).
 // Dynamic bands are "x + (g − 1)·bandpass(x)": a bell whose depth follows the detector, detected on the mid and
 // applied the same to L and R so the stereo image never shifts.
 
@@ -199,6 +200,163 @@ class Declip {
   }
 }
 
+/** A Fourier transform of size N (a power of two): fft(re, im), in place. Its tables are built once, here, so running
+ *  it makes no garbage (it runs on the audio thread). Backwards: the same call with the two arrays swapped,
+ *  fft(im, re); that result comes out N times too big. */
+export function makeFFT(N) {
+  const bits = Math.round(Math.log2(N)), rev = new Uint32Array(N), cs = new Float64Array(N >> 1), sn = new Float64Array(N >> 1);
+  for (let i = 0; i < N; i++) { let r = 0; for (let b = 0; b < bits; b++) r |= ((i >> b) & 1) << (bits - 1 - b); rev[i] = r; }
+  for (let i = 0; i < N >> 1; i++) { cs[i] = Math.cos((2 * Math.PI * i) / N); sn[i] = -Math.sin((2 * Math.PI * i) / N); }
+  return (re, im) => {
+    for (let i = 0; i < N; i++) { const j = rev[i]; if (i < j) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let len = 2, step = N >> 1; len <= N; len <<= 1, step >>= 1) {
+      const h = len >> 1;
+      for (let i = 0; i < N; i += len) for (let k = 0, t = 0; k < h; k++, t += step) {
+        const a = i + k, b = a + h, wr = cs[t], wi = sn[t];
+        const tr = re[b] * wr - im[b] * wi, ti = re[b] * wi + im[b] * wr;
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+      }
+    }
+  };
+}
+
+/** Where a hiss floor is written down: 1/6-octave points from 1 kHz up. The values are dB per Hz, both channels
+ *  together, so they mean the same at any sample rate and window size. */
+export const NR_F = (() => { const f = []; for (let x = 1000; x < 23000; x *= 2 ** (1 / 6)) f.push(x); return f; })();
+// De-noise takes out the hiss's own share of what is there, and no more. Where a pitch reads ρ times the floor (as
+// power), hiss lowered by Amount leaves 1 − (1 − a²)/ρ of it (a² = Amount as power): the whole of Amount on hiss
+// alone, next to nothing on music. NR_OVER is the margin for the reading itself, which on pure hiss wanders up to
+// about 2 dB over the floor: up to there it is hiss alone (the whole cut). The margin is gone again by twice that
+// (NR_OVER2, 4 dB): from there on, exactly the hiss's share. From NR_EASE dB over the floor the cut is eased further,
+// and NR_HI dB clear of it is music: no cut at all.
+// (The first rule here, the whole cut up to 3 dB and a straight line down to nothing at 9, took a quiet song's own
+// top end 2 dB under the clean recording: measured 2026-12-02 with hiss planted in a clean song.)
+const NR_OVER = 10 ** 0.2, NR_OVER2 = NR_OVER * NR_OVER, NR_EASE = 5, NR_HI = 9, NR_EASED = 10 ** (NR_EASE / 10), NR_CLEAR = 10 ** (NR_HI / 10);
+const NR_STEP = 4, NR_GONE = 0.25; // the reading jumps when sound arrives (6 dB up) or has plainly gone (6 dB down); between those it averages
+
+/** De-noise. The song is taken in overlapping windows; each is split into its pitches (FFT), every pitch that sits at
+ *  the song's own hiss floor is turned down, and the windows are added back together. The worker learns the floor
+ *  from the song's silences (hiss holds perfectly still there; music never does). A pitch carrying music stands well
+ *  clear of the floor and passes untouched, so this works where hiss is heard alone: starts, stops, endings, quiet
+ *  passages. It does not take out hiss that rides on loud music (nothing can, without the music going with it).
+ *  Both channels get the same cut, so the image stays put. Nothing below half of `from` is touched.
+ *  A window needs N samples of look-ahead, so everything waits N samples here, on or off. While it is off, or has no
+ *  floor to go by, what comes out is exactly what went in. */
+class Denoise {
+  constructor(sr) {
+    const N = (this.N = sr > 50000 ? 4096 : 2048), K = (this.K = N >> 1);
+    this.H = N >> 2; this.sr = sr; this.mask = N - 1; this.fft = makeFFT(N);
+    // √Hann going in and again coming out; four windows overlap, and their Hann halves (cover) add up to exactly 1
+    this.win = new Float32Array(N); this.wout = new Float32Array(N); this.cover = new Float32Array(N);
+    for (let i = 0; i < N; i++) { const h = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N); this.win[i] = Math.sqrt(h); this.wout[i] = Math.sqrt(h) / (2 * N); this.cover[i] = h / 2; }
+    this.aL = new Float32Array(N); this.aR = new Float32Array(N); // what came in, the last N samples
+    this.xL = new Float32Array(N); this.xR = new Float32Array(N); // the untouched original, kept in step
+    this.oL = new Float32Array(N); this.oR = new Float32Array(N); this.oW = new Float32Array(N); // the cleaned windows added up; oW: how much of each sample they cover so far
+    this.re = new Float64Array(N); this.im = new Float64Array(N);
+    this.pw = new Float64Array(K + 2);                 // running total of power over the bins
+    this.ps = new Float64Array(K + 1);                 // each bin's level, smoothed
+    this.g = new Float32Array(K + 1);                  // each bin's cut, dB (≤ 0)
+    this.prof = new Float64Array(K + 1).fill(1);       // the floor per bin, in this transform's own units
+    this.wt = new Float32Array(K + 1);                 // how much of the cut a bin gets: 0 below from/2, all of it from `from`
+    this.full = new Float32Array(K + 1); this.a2 = new Float32Array(K + 1).fill(1); this.sub = new Float32Array(K + 1); // per bin: the whole cut (dB, ≤ 0), the same as power, and the hiss's share to take out
+    this.lo = new Uint16Array(K + 1); this.hi = new Uint16Array(K + 1); // each bin's neighbours: ± 3 %, a twelfth of an octave
+    for (let k = 0; k <= K; k++) { const h = Math.max(1, Math.round(k * 0.03)); this.lo[k] = Math.max(1, k - h); this.hi[k] = Math.min(K, k + h); }
+    const hop = this.H / sr;
+    // the level reading: an average over the last moments (45 ms), so steady hiss reads steady. It jumps when sound
+    // arrives (8 ms) and when it has plainly gone (6 ms): a drum hit dies far faster than an average falls, which
+    // would leave the gap after it uncleaned for up to 0.4 s
+    this.kAvg = Math.exp(-hop / 0.045); this.kUp = Math.exp(-hop / 0.008); this.kFall = Math.exp(-hop / 0.006);
+    this.kOpen = Math.exp(-hop / 0.003); this.kClose = Math.exp(-hop / 0.12); // the cut: lets go at once (a note's front must not wait for it), comes back over a tenth of a second
+    this.active = false; this.amount = 0; this.thr = 0; this.kLo = K; this.kA = K; this.kM0 = K - 1; this.kM1 = K;
+    this.quiet = 0; // 40 dB under the whole floor: less than that in a window is no sound at all, so nothing is being lowered
+    this.red = 0; // the cut right now, averaged over `from` … 12 kHz (dB)
+    this.yl = this.yr = this.dl = this.dr = this.ol = this.or = 0;
+    this.pos = 0; this.cnt = 0;
+  }
+  reset() { for (const a of [this.aL, this.aR, this.xL, this.xR, this.oL, this.oR, this.oW, this.ps, this.g]) a.fill(0); this.pos = 0; this.cnt = 0; this.red = 0; }
+  /** dn: the de-noise settings. floor: dB per Hz at NR_F, or null (nothing learned: nothing to do). */
+  set(dn) {
+    const on = !!dn.on && dn.amount > 0 && Array.isArray(dn.floor) && dn.floor.length === NR_F.length;
+    if (on) {
+      const N = this.N, K = this.K, sr = this.sr, unit = sr * (N / 2), last = NR_F.length - 1; // a floor of S per Hz reads S · sr · Σwin² per bin here
+      const from = Math.min(Math.max(Number(dn.from) || 2000, 500), sr * 0.3), amt = Math.min(24, dn.amount), thr = Number(dn.thresh) || 0;
+      for (let k = 1; k <= K; k++) {
+        const f = (k * sr) / N, x = Math.min(last, Math.max(0, 6 * Math.log2(f / NR_F[0]))), i = Math.min(last - 1, Math.floor(x));
+        this.prof[k] = Math.max(1e-30, Math.pow(10, (dn.floor[i] + (dn.floor[i + 1] - dn.floor[i]) * (x - i) + thr) / 10) * unit); // Threshold moves the line between hiss and music
+        const w = (this.wt[k] = Math.min(1, Math.max(0, Math.log2(f / (from / 2))))), a2 = Math.pow(10, (-amt * w) / 10);
+        this.full[k] = -amt * w; this.a2[k] = a2; this.sub[k] = 1 - a2;
+      }
+      let kLo = 1; while (kLo < K && this.wt[kLo] <= 0) kLo++;
+      this.kLo = kLo; this.kA = this.lo[kLo];
+      let whole = 0; for (let k = this.kA; k <= K; k++) whole += this.prof[k];
+      this.quiet = whole * 1e-4;
+      this.kM0 = Math.min(K - 1, Math.ceil((from * N) / sr)); this.kM1 = Math.min(K, Math.max(this.kM0 + 1, Math.round((Math.min(12000, sr * 0.42) * N) / sr)));
+      if (!this.active) { this.g.fill(0); this.ps.fill(0); }
+    } else this.red = 0;
+    this.amount = on ? Math.min(24, dn.amount) : 0; this.thr = Number(dn.thresh) || 0; this.active = on;
+  }
+  /** One sample in: l, r (after de-clip) and xl, xr (the original). Out, N samples later: yl, yr cleaned; dl, dr the
+   *  same input left alone (for Listen); ol, or the original. */
+  step(l, r, xl, xr) {
+    const k = this.pos, dl = this.aL[k], dr = this.aR[k], rest = 1 - this.oW[k]; // rest: the part of this sample no cleaned window covered (all of it while idle)
+    this.dl = dl; this.dr = dr; this.ol = this.xL[k]; this.or = this.xR[k];
+    this.yl = this.oL[k] + rest * dl; this.yr = this.oR[k] + rest * dr;
+    this.oL[k] = 0; this.oR[k] = 0; this.oW[k] = 0;
+    this.aL[k] = l; this.aR[k] = r; this.xL[k] = xl; this.xR[k] = xr;
+    this.pos = (k + 1) & this.mask;
+    if (++this.cnt === this.H) { this.cnt = 0; if (this.active) this.frame(); }
+  }
+  /** One window: the last N samples → pitches → those at the floor turned down → back → added to the output. */
+  frame() {
+    const N = this.N, K = this.K, m = this.mask, re = this.re, im = this.im, w = this.win, p0 = this.pos, aL = this.aL, aR = this.aR;
+    for (let i = 0; i < N; i++) { const j = (p0 + i) & m; re[i] = aL[j] * w[i]; im[i] = aR[j] * w[i]; } // left in the real half, right in the imaginary one: one transform does both
+    this.fft(re, im);
+    const pw = this.pw, kA = this.kA, kLo = this.kLo;
+    pw[kA] = 0;
+    for (let k = kA; k <= K; k++) { const j = N - k; pw[k + 1] = pw[k] + re[k] * re[k] + im[k] * im[k] + re[j] * re[j] + im[j] * im[j]; } // bin k and its mirror together = both channels' power
+    const ps = this.ps, g = this.g, prof = this.prof, full = this.full, a2 = this.a2, sub = this.sub, lo = this.lo, hi = this.hi;
+    const avg = this.kAvg, up = this.kUp, fall = this.kFall, open = this.kOpen, close = this.kClose, m0 = this.kM0, m1 = this.kM1;
+    let sum = 0, any = false;
+    for (let k = kLo; k <= K; k++) {
+      const a = lo[k], b = hi[k] + 1, pf = (pw[b] - pw[a]) / (b - a);                    // this pitch's level: the average over its close neighbours …
+      const q = ps[k], kq = pf > NR_STEP * q ? up : pf < NR_GONE * q ? fall : avg;       // … and over the last moments
+      const s = kq * q + (1 - kq) * pf;
+      ps[k] = s;
+      const rho = s / prof[k];                                                           // how far over the floor (as power)
+      let t = 0;
+      if (rho <= NR_OVER) t = full[k];                                                   // hiss alone: the whole cut
+      else if (rho < NR_CLEAR) {                                                         // hiss under sound: its own share of it
+        t = 4.342944819 * Math.log(Math.max(a2[k], 1 - (rho < NR_OVER2 ? (sub[k] * NR_OVER2) / (rho * rho) : sub[k] / rho)));
+        if (rho > NR_EASED) t *= (NR_HI - 4.342944819 * Math.log(rho)) / (NR_HI - NR_EASE);
+      }
+      const gk = t > g[k] ? open * g[k] + (1 - open) * t : close * g[k] + (1 - close) * t;
+      g[k] = gk;
+      if (k >= m0 && k < m1) sum -= gk;
+      if (gk < -0.005) { any = true; const c = Math.exp(gk * 0.1151292546), j = N - k; re[k] *= c; im[k] *= c; if (j !== k) { re[j] *= c; im[j] *= c; } }
+    }
+    this.red = pw[K + 1] > this.quiet ? sum / (m1 - m0) : 0; // (the meter: a window with no sound in it at all is not hiss being lowered)
+    if (!any) return; // nothing turned down in this window: it passes as it came (step() fills in whatever no cleaned window covers)
+    this.fft(im, re); // and back: the same transform with the halves swapped
+    const oL = this.oL, oR = this.oR, oW = this.oW, wo = this.wout, cv = this.cover;
+    for (let i = 0; i < N; i++) { const j = (p0 + i) & m; oL[j] += re[i] * wo[i]; oR[j] += im[i] * wo[i]; oW[j] += cv[i]; }
+  }
+}
+
+export const RESO_MAX = 5;                // at most this many ringing frequencies per song
+const RESO_DET_Q = 14, RESO_WIDE_Q = 1.4; // reso's ear: a narrow band against the octave around it
+const RESO_STEP = 8;                      // the cut is worked out every 8th sample (it moves over tens of milliseconds)
+
+/** Reso's ear for one frequency: a narrow band and the octave around it, each followed by an envelope. How far the
+ *  narrow one stands above the wide one is how much that frequency rings right now: about −9 dB on an even spread of
+ *  sound, toward 0 when one tone carries the octave. The worker listens with the same thing to set the thresholds. */
+export class RingDet {
+  constructor() { this.n = new Biquad(); this.w = new Biquad(); this.eN = new Env(); this.eW = new Env(); this.b = 0; }
+  set(f, sr) { this.n.set("bp", f, RESO_DET_Q, 0, sr); this.w.set("bp", f, RESO_WIDE_Q, 0, sr); this.eN.set(8, 90, sr); this.eW.set(8, 90, sr); return this; }
+  /** m: one sample of the mid → the narrow band's level (the wide band's is left in .b) */
+  run(m) { this.b = this.eW.run(this.w.run(m)); return this.eN.run(this.n.run(m)); }
+  reset() { this.n.reset(); this.w.reset(); this.eN.v = 0; this.eW.v = 0; this.b = 0; }
+}
+
 export const TONE_BANDS = [40, 80, 160, 315, 630, 1250, 2500, 5000, 10000, 16000];
 export const FIZZ_Q = { narrow: 4, normal: 2, wide: 1 };
 /** Holds the low-end cuts back (rs 0.3…1) on a song so full that they would thin it out: boom, mud and the tone cuts
@@ -224,6 +382,13 @@ export function defaultParams() {
     // de-clip: a flat top is 3+ samples at or above (peak − depth) dBFS. peak: the song's own highest sample, set by the
     // page from the analysis; null (nothing measured yet) = idle. depth: how far under that peak the clip level sits.
     declip: { on: true, peak: null, depth: 0, amount: 1 },
+    // de-noise: floor = the hiss floor the worker learned from the song's silences (dB per Hz at NR_F), null = none
+    // found. amount: dB taken off whatever sits at that floor. thresh: moves the line between hiss and music (dB).
+    denoise: { on: true, floor: null, amount: 0, thresh: 0, from: 2000 },
+    // reso: nodes = the frequencies the worker heard ringing, [{ f, cut, thr, span }]: cut (dB) is what a node takes at
+    // most, once its tone stands `span` dB past the ring level `thr`. depth scales every cut; q is the bells' width;
+    // sens (dB) has them act sooner (+) or later (−). from: the page takes the worker's tones from this frequency up.
+    reso: { on: true, nodes: [], depth: 1, q: 14, sens: 0, from: 1500 },
     low: { on: true, hp: 30, slope: 12, monoBelow: 120, mono: 0.8, boomFreq: 70, boomCut: 2, boomThresh: -12 },
     tone: { on: true, amount: 1, gains: TONE_BANDS.map(() => 0), top: 0 }, // top: the top trim (dB, ≤ 0), set by measuring
     mud: { on: true, freq: 320, q: 1, depth: 0, thresh: -22, dynamic: true },
@@ -237,7 +402,7 @@ export function defaultParams() {
     // match: "target" = down to the target loudness if the song is louder (never up) · true = as loud as the original,
     // without leaning on the limiter · "full" = as loud as the original · false = no level change. makeup: the gain the worker found for it.
     out: { gain: 0, makeup: 0, match: "target", target: -14, mix: 1, ceiling: -1 },
-    listen: null, // "declip" | "low" | "mud" | "vocal" | "fizz" | "fizz2": hear only what that module works on
+    listen: null, // "declip" | "denoise" | "reso" | "low" | "mud" | "vocal" | "fizz" | "fizz2": hear only what that module works on
   };
 }
 
@@ -282,6 +447,15 @@ export class Chain {
     this.ab = 1; this.abV = 1; this.abK = coef(15, sr); // ab: 1 = polished, 0 = original
     this.fairPol = 1; this.fairOrig = 1; this.fpV = 1; this.foV = 1; // Fair compare: gain (≤ 1) on whichever side is louder
     this.dc = [new Declip(sr), new Declip(sr)]; // de-clip, left and right
+    this.dn = new Denoise(sr);                  // de-noise, both channels in one
+    // reso: one slot per ringing frequency: its ear, the bell's band on each side, and the cut on its way in and out
+    this.rs = Array.from({ length: RESO_MAX }, () => ({ det: new RingDet(), bl: B(), br: B(), sm: new Smooth(), thr: 0, span: 3, cut: 0, g: 0, c: 0 }));
+    this.rn = 0; this.rc = 0; this.resoNow = 0; // resoNow: the deepest cut right now (dB)
+    // The front end (de-clip, de-noise, reso) hands on the same signal however the rest of the chain is set. The worker
+    // renders a song several times over while it measures, so it keeps the front end's output from the first render
+    // (keep: { l, r, i }, i starting at −frontLatency) and starts the later ones from it (pre: { l, r, i }, i from 0).
+    // Fed from pre, the chain's only delay is the limiter's, and what goes in is used as the original. Never set live.
+    this.keep = null; this.pre = null;
     // live loudness (worklet only: meterOn): mean square per 100 ms, the last 3 s of them, original and polished
     this.meterOn = false; this.lmBlk = Math.round(0.1 * sr); this.lmIn = new Float64Array(30); this.lmOut = new Float64Array(30);
     this.lmI = 0; this.lmO = 0; this.lmC = 0; this.lmP = 0; this.lmFill = 0;
@@ -289,13 +463,25 @@ export class Chain {
     this.setParams(defaultParams());
   }
 
-  get latency() { return this.dc[0].D + this.L + OSH + 1; } // de-clip's look-ahead + the limiter's
+  get frontLatency() { return this.dc[0].D + this.dn.N; } // de-clip's look-ahead + de-noise's window
+  get latency() { return (this.pre ? 0 : this.frontLatency) + this.L + OSH + 1; } // … + the limiter's
 
   setParams(p) {
     this.p = p;
     const sr = this.sr, f = this.f;
     const clipT = p.declip.on && p.declip.amount > 0 && typeof p.declip.peak === "number" ? LIN(p.declip.peak - p.declip.depth) : Infinity;
     this.dc.forEach((d) => { d.T = clipT; d.amount = Math.min(1, Math.max(0, p.declip.amount)); });
+    this.dn.set(p.denoise);
+    let rn = 0;
+    if (p.reso.on && p.reso.depth > 0) for (const nd of p.reso.nodes) {
+      if (rn === RESO_MAX) break;
+      if (!(nd.f > 200 && nd.f < sr * 0.45) || !(nd.cut > 0)) continue;
+      const o = this.rs[rn++], q = Math.min(30, Math.max(3, p.reso.q));
+      o.det.set(nd.f, sr); o.bl.set("bp", nd.f, q, 0, sr); o.br.set("bp", nd.f, q, 0, sr); o.sm.set(15, 150, sr / RESO_STEP);
+      o.thr = nd.thr - (p.reso.sens || 0); o.span = Math.max(1, nd.span); o.cut = Math.min(9, nd.cut * p.reso.depth);
+    }
+    for (let j = rn; j < RESO_MAX; j++) { const o = this.rs[j]; o.g = 0; o.c = 0; o.sm.v = 0; }
+    this.rn = rn; if (!rn) this.resoNow = 0;
     f.hp.forEach((b) => b.set("hp", p.low.hp, 0.707, 0, sr));
     f.monoHp[0].set("hp", p.low.monoBelow, 0.707, 0, sr);
     f.boomDet.set("bp", p.low.boomFreq, 2, 0, sr); f.boom.forEach((b) => b.set("bp", p.low.boomFreq, 2, 0, sr));
@@ -349,13 +535,15 @@ export class Chain {
     this.qh = this.qt = 0; this.n = 0; this.box.fill(1); this.boxSum = this.L; this.boxP = 0; this.hold = 1;
     this.hl.fill(0); this.hr.fill(0); this.hp_ = 0; this.hot = 0;
     this.dc.forEach((d) => d.reset());
+    this.dn.reset();
+    this.rs.forEach((o) => { o.det.reset(); o.bl.reset(); o.br.reset(); o.sm.v = 0; o.g = 0; o.c = 0; }); this.rc = 0; this.resoNow = 0;
     this.lmIn.fill(0); this.lmOut.fill(0); this.lmI = this.lmO = 0; this.lmC = 0; this.lmP = 0; this.lmFill = 0;
   }
 
   /** Turn on gathering of what each module did (offline renders). Sums are per sample; divide by n. */
   collect() {
     this.dc.forEach((d) => { d.fixed = 0; d.upMax = 1; });
-    this.stats = { n: 0, declip: 0, declipMax: 0, boom: 0, mud: 0, fizz: 0, fizz2: 0, fizzMax: 0, tail: 0, punch: 0, stab: 0, lev: 0, levMax: 0, lim: 0, limMax: 0, limBusy: 0,
+    this.stats = { n: 0, declip: 0, declipMax: 0, noise: 0, noiseMax: 0, noiseOn: 0, reso: 0, resoMax: 0, boom: 0, mud: 0, fizz: 0, fizz2: 0, fizzMax: 0, tail: 0, punch: 0, stab: 0, lev: 0, levMax: 0, lim: 0, limMax: 0, limBusy: 0,
       pkHist: new Uint32Array(2048) }; // pkHist: peak level going into the limiter, 512 steps per 1.0 (so the worker can see the headroom)
   }
 
@@ -368,12 +556,47 @@ export class Chain {
   /** inL/inR → outL/outR (same length). Live, out carries the A/B mix; offline, pass ab = 1 and fair = 0. */
   process(inL, inR, outL, outR, pL = null, pR = null) { // pL/pR: the polished signal alone (live spectrum)
     const p = this.p, f = this.f, e = this.e, s = this.s, st = this.stats, listen = p.listen;
-    const n = inL.length, cap = this.gq.length, L = this.L, D = L + OSH + 1, dc0 = this.dc[0], dc1 = this.dc[1], meter = this.meterOn;
+    const n = inL.length, cap = this.gq.length, L = this.L, D = L + OSH + 1, dc0 = this.dc[0], dc1 = this.dc[1], dn = this.dn, meter = this.meterOn;
+    const keep = this.keep, pre = this.pre;
     for (let i = 0; i < n; i++) {
-      // --- de-clip: rebuilds flat tops. Everything after this point runs its look-ahead later; xl/xr = the original, delayed the same
-      let l = dc0.step(inL[i]), r = dc1.step(inR[i]), lis = 0, lisR = 0, haveLis = false;
-      const xl = dc0.x0, xr = dc1.x0;
-      if (listen === "declip") { lis = l - xl; lisR = r - xr; haveLis = true; }
+      let l, r, xl, xr, lis = 0, lisR = 0, haveLis = false;
+      if (pre) { // the front end's work on this song, kept from an earlier render
+        const j = pre.i++;
+        xl = inL[i]; xr = inR[i];
+        if (j < pre.l.length) { l = pre.l[j]; r = pre.r[j]; } else l = r = 0;
+      } else {
+        // --- de-clip: rebuilds flat tops. It looks ahead, so what leaves it is late by its look-ahead (the original too)
+        l = dc0.step(inL[i]); r = dc1.step(inR[i]);
+        // --- de-noise: turns down what sits at the song's hiss floor. One window later again; xl/xr = the original, delayed the same
+        dn.step(l, r, dc0.x0, dc1.x0);
+        xl = dn.ol; xr = dn.or;
+        if (listen === "declip") { lis = dn.dl - xl; lisR = dn.dr - xr; haveLis = true; }
+        else if (listen === "denoise") { lis = dn.dl - dn.yl; lisR = dn.dr - dn.yr; haveLis = true; } // what it takes out
+        l = dn.yl; r = dn.yr;
+        if (st) { const cut = dn.red; st.noise += cut; if (cut > st.noiseMax) st.noiseMax = cut; if (cut > 1 && cut > dn.amount * 0.5) st.noiseOn++; }
+
+        // --- reso: a narrow bell on each frequency that rings. Each one cuts only while its tone stands out of the octave around it
+        if (this.rn > 0) {
+          const m = (l + r) * 0.5, rs = this.rs, tick = (this.rc = (this.rc + 1) & (RESO_STEP - 1)) === 0, hear = listen === "reso";
+          let deep = 0, ringL = 0, ringR = 0;
+          for (let j = 0; j < this.rn; j++) {
+            const o = rs[j], a = o.det.run(m);
+            if (tick) {
+              const over = o.det.b > 3e-5 ? DB(a) - DB(o.det.b) - o.thr : 0; // (nothing to judge in silence)
+              o.c = -o.sm.run(over > 0 ? -o.cut * Math.min(1, over / o.span) : 0);
+              o.g = LIN(-o.c) - 1;
+            }
+            const bl = o.bl.run(l), br = o.br.run(r);
+            l += o.g * bl; r += o.g * br;
+            if (hear) { ringL += bl; ringR += br; }
+            if (o.c > deep) deep = o.c;
+          }
+          this.resoNow = deep;
+          if (hear) { lis = ringL; lisR = ringR; haveLis = true; }
+          if (st) { st.reso += deep; if (deep > st.resoMax) st.resoMax = deep; }
+        }
+        if (keep) { const j = keep.i++; if (j >= 0 && j < keep.l.length) { keep.l[j] = l; keep.r[j] = r; } }
+      }
 
       // --- low tighten: sub high-pass, mono below a frequency, dynamic boom bell
       if (p.low.on) {
