@@ -145,7 +145,12 @@ for (const a of albumMap.values()) {
     .lt("created_at", waiting ? new Date().toISOString() : weekStart);
   a.isNew = (early.has(`${a.name}::${a.title}`) || !count) && a.songs.length >= 3;
 }
-const albums = [...albumMap.values()].filter((a) => a.isNew).sort((x, y) => y.songs.length - x.songs.length);
+// Biggest first, but volumes of one series (same artist) stay together in title order: Vol I, Vol II, Vol III.
+const albumSize = new Map();
+for (const a of albumMap.values()) if (a.isNew) albumSize.set(a.name, (albumSize.get(a.name) ?? 0) + a.songs.length);
+const albums = [...albumMap.values()]
+  .filter((a) => a.isNew)
+  .sort((x, y) => albumSize.get(y.name) - albumSize.get(x.name) || x.name.localeCompare(y.name) || x.title.localeCompare(y.title));
 // No new album this week: a news issue (see the top of this file).
 const NEWS = !albums.length;
 
