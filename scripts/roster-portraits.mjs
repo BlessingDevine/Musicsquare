@@ -30,6 +30,7 @@ const PN = "Piano Nation - Afro-house, Amapiano/Artists";
 const C32 = "Cartel32 - Trap/Artists";
 const GD = "Gravedigger Music - Hip Hop, Rap/Artists";
 const SDO = "Sol De Oro Music - Latin Pop/Artists";
+const SS = "Serenity Soundz - Healing Music/Artists";
 
 // slug, source image, crop centre x, crop top, crop height — all as fractions
 // of the source. Width is always 4:5 of the height.
@@ -87,6 +88,8 @@ const PORTRAITS = [
   ["neilly-storm", `${W}/Neilly Storm/Photos/12.png`, 0.5, 0.025, 0.93],
   // Nov 20 2026: Robert's own square roster image (pink satin, hair up).
   ["alina-carisma", `${SDO}/Alina Carisma/Photos/Roster Image.png`, 0.5, 0, 1],
+  // Dec 4 2026: crop inside the red sleeve of Cover 1 (her debut album photo), shop shelves left out.
+  ["temba-marisol", `${SS}/Temba Marisol/Photos/Cover 1.jpg`, 0.505, 0.105, 0.75, [`${SS}/Temba Marisol/Photos/Cover 1.jpg`, 0.505, 0.105, 0.6]],
 ];
 
 // ratio is width / height: 0.8 for the 4:5 roster cards, 1 for the square

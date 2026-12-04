@@ -102,7 +102,7 @@ export const CHANNELS: Channel[] = [
  * headline numbers, not an inventory.
  */
 export const CATALOGUE = {
-  artists: "40",
+  artists: "41",
   songs: "3,700+",
 } as const;
 
@@ -166,6 +166,7 @@ export const ROSTER: Artist[] = [
   { slug: "steel-vandal", name: "Steel Vandal", lane: "Rock", portrait: "/roster/steel-vandal.jpg", square: "/roster/steel-vandal-square.jpg" },
   { slug: "throne-static", name: "Throne Static", lane: "Rock", portrait: "/roster/throne-static.jpg", square: "/roster/throne-static-square.jpg" },
   { slug: "alina-carisma", name: "Alina Carisma", lane: "Latin Pop", portrait: "/roster/alina-carisma.jpg", square: "/roster/alina-carisma-square.jpg" },
+  { slug: "temba-marisol", name: "Temba Marisol", lane: "Acoustic Jazz", portrait: "/roster/temba-marisol.jpg", square: "/roster/temba-marisol-square.jpg" },
 ];
 
 /* ------------------------------------------------------------- the week */
