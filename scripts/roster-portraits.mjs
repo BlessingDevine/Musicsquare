@@ -89,7 +89,7 @@ const PORTRAITS = [
   // Nov 20 2026: Robert's own square roster image (pink satin, hair up).
   ["alina-carisma", `${SDO}/Alina Carisma/Photos/Roster Image.png`, 0.5, 0, 1],
   // Dec 4 2026: crop inside the red sleeve of Cover 1 (her debut album photo), shop shelves left out.
-  ["temba-marisol", `${SS}/Temba Marisol/Photos/Cover 1.jpg`, 0.505, 0.105, 0.75, [`${SS}/Temba Marisol/Photos/Cover 1.jpg`, 0.505, 0.105, 0.6]],
+  ["temba-marisol", `${SS}/Temba Marisol/Photos/11.jpg`, 0.5, 0, 1, [`${SS}/Temba Marisol/Photos/11.jpg`, 0.5, 0.06, 0.75]],
 ];
 
 // ratio is width / height: 0.8 for the 4:5 roster cards, 1 for the square
