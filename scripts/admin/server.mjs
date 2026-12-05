@@ -22,6 +22,7 @@ import { LABELS_ROOT, parseImprint } from "../catalog/scan.mjs";
 import { KINDS, VO_INBOX, voiceFiles } from "./jobs/voiceover.mjs";
 import { TAG, VB_LANGS, VOICES_ROOT, safe, transcribe, vb, vbUp, voiceFolder, voiceOwner } from "./jobs/voices.mjs";
 import { IMG_INBOX, IMG_KINDS, IMG_OUT, imageFiles, imageSize } from "./jobs/upscale.mjs";
+import * as convert from "./convert.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "../..");
@@ -849,6 +850,7 @@ async function findSongs(q) {
 // --- http -------------------------------------------------------------------------
 
 const PAGE = readFileSync(join(HERE, "page.html"), "utf8");
+convert.cleanStart();
 
 function send(res, status, body, type = "application/json") {
   res.writeHead(status, { "content-type": type, "cache-control": "no-store", "x-frame-options": "DENY" });
@@ -876,7 +878,17 @@ createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname.startsWith("/polish/") && POLISH_FILES.has(url.pathname.slice(8))) {
       return send(res, 200, readFileSync(join(POLISH_DIR, url.pathname.slice(8)), "utf8"), "text/javascript; charset=utf-8");
     }
+    if (req.method === "GET" && url.pathname === "/convert") return send(res, 200, readFileSync(join(HERE, "convert", "index.html"), "utf8").replace("__TOKEN__", TOKEN), "text/html; charset=utf-8");
+    if (req.method === "GET" && url.pathname === "/convert/app.js") return send(res, 200, readFileSync(join(HERE, "convert", "app.js"), "utf8"), "text/javascript; charset=utf-8");
     if (req.headers["x-admin-token"] !== TOKEN) return send(res, 403, { error: "Reload the page." });
+    if (req.method === "POST" && url.pathname === "/api/convert/upload") { const q = url.searchParams; return send(res, 200, await convert.upload(req, q.get("id"), q.get("part"), q.get("name"), q.get("last"))); }
+    if (req.method === "POST" && url.pathname === "/api/convert/forget") return send(res, 200, convert.forget((await body(req)).id));
+    if (req.method === "POST" && url.pathname === "/api/convert/folder") return send(res, 200, await convert.chooseFolder(pickFolder));
+    if (req.method === "GET" && url.pathname === "/api/convert/folder") return send(res, 200, convert.lastChosen());
+    if (req.method === "POST" && url.pathname === "/api/convert/start") return send(res, 200, convert.start(await body(req)));
+    if (req.method === "GET" && url.pathname === "/api/convert/status") return send(res, 200, convert.status(url.searchParams.get("job")));
+    if (req.method === "POST" && url.pathname === "/api/convert/stop") return send(res, 200, convert.stop((await body(req)).job));
+    if (req.method === "POST" && url.pathname === "/api/convert/reveal") return send(res, 200, convert.reveal((await body(req)).path));
     if (req.method === "POST" && url.pathname === "/api/polish/upload") return send(res, 200, await polishUpload(req, url.searchParams.get("id"), url.searchParams.get("part")));
     if (req.method === "POST" && url.pathname === "/api/polish/save") return send(res, 200, await polishSave(req, url.searchParams.get("name"), url.searchParams.get("fmt"), url.searchParams.get("id")));
     if (req.method === "POST" && url.pathname === "/api/polish/vocals") return send(res, 200, await polishVocals(req, url.searchParams.get("name")));
