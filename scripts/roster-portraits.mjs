@@ -71,7 +71,7 @@ const PORTRAITS = [
   ["knox-havoc", `${RT}/Knox Havoc/Photos/Knox 1.png`, 0.5, 0, 1],
   ["lucid-arrows", `${RT}/Lucid Arrows/Photos/Lucid 2.png`, 0.45, 0, 1],
   // Duos: the 4:5 crop keeps both faces.
-  ["steel-vandal", `${RT}/Steel Vandal/Photos/Steel 1.png`, 0.5, 0, 1],
+  ["steel-vandal", `${RT}/Steel Vandal/Photos/Roster Image.png`, 0.5, 0, 1], // Dec 4: Steel 1 with the backdrop extended 14% on top, for headroom (Robert)
   ["throne-static", `${RT}/Throne Static/Photos/Throne 1.png`, 0.5, 0, 1],
   ["lunah", `${V}/Lunah/Photos/Roster Image.png`, 0.5, 0.04, 1], // Nov 20: Lunah 1 with the backdrop extended 10% on top, for headroom (Robert)
   // The group shot keeps all three faces in a 4:5 card; today's drop (square)
