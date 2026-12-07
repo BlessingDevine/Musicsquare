@@ -368,7 +368,8 @@ kbd{font-family:var(--mono);font-size:11px;color:var(--mute);background:var(--gl
 
 <dialog id="export-dlg">
   <h2>Export the polished song</h2>
-  <p>Renders the whole song with these settings, then asks where to save it.</p>
+  <p>Renders the whole song with these settings and saves it beside the original, or in the folder you pick.</p>
+  <div style="display:flex;gap:10px;align-items:center;margin:0 0 12px;min-width:0"><span class="num" style="flex:none;opacity:.7">Save to</span><span class="num" id="exp-to" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span><button class="btn" id="exp-change" type="button" style="flex:none">Change</button></div>
   <div class="seg" role="group" aria-label="Format" id="fmt" style="margin:6px 0 14px"><button type="button" data-fmt="wav24">WAV 24-bit</button><button type="button" data-fmt="wav16">WAV 16-bit</button><button type="button" data-fmt="mp3">MP3 320</button></div>
   <div class="progress" id="exp-prog" hidden style="width:100%;margin:0 0 12px"><i></i></div>
   <p class="num" id="exp-msg" style="min-height:20px"></p>

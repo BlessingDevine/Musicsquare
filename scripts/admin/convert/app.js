@@ -35,7 +35,8 @@ async function api(path, opts = {}) {
 
 const files = []; // { file, name, bytes, id, kind, info, formats, sizes, phase, up, pct, msg, path, saved }
 const choice = {}; // kind → { format, quality, size }
-let folder = null;
+let folder = null; // the last folder chosen in the dialog
+let picked = false; // true once Choose… picked one here: then everything goes there, not beside its original
 let running = false;
 let current = null; // { job, f }
 let stopAll = false;
@@ -148,11 +149,21 @@ function renderKinds() {
   }
 }
 
+/** Where a file's conversion goes: the folder picked here, else its own folder, else the last folder chosen. */
+const saveTo = (f) => (picked ? folder : f.from || folder);
 function renderFolder() {
   const p = $("#folder");
-  p.textContent = folder ? folder.replace(/^\/Users\/[^/]+/, "~") : "Choose a folder";
-  p.title = folder ?? "";
-  p.classList.toggle("none", !folder);
+  const home = (x) => { const h = x.replace(/^\/Users\/[^/]+/, "~"); if (h.length <= 44) return h; return `…/${h.split("/").filter(Boolean).slice(-2).join("/")}`; };
+  const froms = [...new Set(files.map((f) => f.from).filter(Boolean))];
+  const unknown = files.some((f) => !f.from);
+  let text = folder ? home(folder) : "Choose a folder";
+  if (!picked && froms.length) {
+    text = froms.length === 1 && !unknown ? `${home(froms[0])} (same folder as the file)`
+      : `Same folder as each file${unknown ? (folder ? `; others to ${home(folder)}` : "; choose a folder for the rest") : ""}`;
+  }
+  p.textContent = text;
+  p.title = picked ? folder ?? "" : [...froms, ...(unknown && folder ? [folder] : [])].join("\n");
+  p.classList.toggle("none", !picked && !froms.length && !folder);
   $("#choose").disabled = running;
 }
 
@@ -174,7 +185,7 @@ function renderGo() {
       const d = n && formatDef(k);
       return n && d ? `${n} → ${d.label}` : null;
     }).filter(Boolean);
-    sum.textContent = `${parts.join(" · ")}${folder ? "" : " · you'll choose where to save"}`;
+    sum.textContent = `${parts.join(" · ")}${r.some((f) => !saveTo(f)) ? " · you'll choose where to save" : ""}`;
   }
 }
 
@@ -186,7 +197,11 @@ let uploading = false;
 function add(list) {
   for (const file of list) {
     if (!file.size) { toast(`${file.name} is empty.`); continue; }
-    files.push({ file, name: file.name, bytes: file.size, id: newId(), kind: null, info: null, formats: null, phase: "uploading", up: 0, pct: 0 });
+    const f = { file, name: file.name, bytes: file.size, id: newId(), kind: null, info: null, formats: null, phase: "uploading", up: 0, pct: 0, from: null };
+    files.push(f);
+    // the folder this file came from: where its conversion is saved unless Choose… picks another
+    api(`/api/where?${new URLSearchParams({ name: file.name, size: String(file.size), mtime: String(file.lastModified) })}`)
+      .then((r) => { f.from = r.folder; renderFolder(); renderGo(); }).catch(() => {});
   }
   render();
   pump();
@@ -236,8 +251,8 @@ function remove(f) {
 async function chooseFolder() {
   $("#choose").disabled = true;
   try {
-    const r = await api("/api/convert/folder", { method: "POST" });
-    if (r.folder) folder = r.folder;
+    const r = await api("/api/convert/folder", { method: "POST", json: { start: (picked && folder) || files.find((f) => f.from)?.from || folder || "" } });
+    if (r.folder) { folder = r.folder; picked = true; }
     return !!r.folder;
   } catch (e) { toast(e.message); return false; }
   finally { renderFolder(); renderGo(); }
@@ -247,7 +262,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function convertAll() {
   if (running) return;
-  if (!folder && !(await chooseFolder())) return;
+  if (ready().some((f) => !saveTo(f)) && !(await chooseFolder())) return;
   const todo = ready();
   if (!todo.length) return;
   running = true; stopAll = false;
@@ -270,7 +285,7 @@ async function convertAll() {
     f.phase = "converting";
     renderFiles(); total();
     try {
-      const { job } = await api("/api/convert/start", { method: "POST", json: { id: f.id, format: c.format, quality: c.quality, size: c.size, folder } });
+      const { job } = await api("/api/convert/start", { method: "POST", json: { id: f.id, format: c.format, quality: c.quality, size: c.size, folder: saveTo(f) } });
       current = { job, f };
       for (;;) {
         await sleep(350);

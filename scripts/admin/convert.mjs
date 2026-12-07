@@ -143,11 +143,14 @@ export function forget(id) {
 }
 
 /** The Mac's folder dialog (picker comes from server.mjs); remembers the answer as a place we may write to. */
-export async function chooseFolder(picker) {
-  const folder = await picker("Save converted files in…", lastFolder && existsSync(lastFolder) ? lastFolder : null);
+export async function chooseFolder(picker, start = null) {
+  const from = start && existsSync(start) ? start : lastFolder && existsSync(lastFolder) ? lastFolder : null;
+  const folder = await picker("Save converted files in…", from);
   if (folder) { picked.add(resolve(folder)); lastFolder = resolve(folder); }
   return { folder };
 }
+/** A folder server.mjs vouches for (the one the file came from), so a conversion may write there. */
+export function allow(folder) { picked.add(resolve(folder)); }
 export const lastChosen = () => ({ folder: lastFolder && existsSync(lastFolder) ? lastFolder : null });
 
 const AUDIO_EXT = { mp3: "mp3", wav: "wav", m4a: "m4a", flac: "flac", alac: "m4a", aiff: "aiff", opus: "opus" };

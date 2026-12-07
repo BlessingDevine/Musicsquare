@@ -869,6 +869,9 @@ async function openFile(file) {
     if (res.an.lufs < -60) throw new Error("That file is silent.");
     S.buf = buf; S.offset = 0; S.name = file.name; S.peaks = peaks.map((v) => v / mx);
     S.an = res.an; S.file = file;
+    S.saveTo = null; S.from = null; // the song's own folder, found by Admin: Export saves there unless Change picks another
+    fetch(`/api/where?name=${encodeURIComponent(file.name)}&size=${file.size}&mtime=${file.lastModified}`, { headers: { "x-admin-token": TOKEN } })
+      .then((r) => (r.ok ? r.json() : null)).then((j) => { if (S.file === file && j?.folder) { S.from = j.folder; showSaveTo(); } }).catch(() => {});
     S.source = "full"; S.sourceAuto = false; // every song starts as a full mix; the vocal check may make it Instrumental
     S.vocals = null; S.vocalDb = null; S.vocalClose = false; S.topTrim = 0; S.restraint = 1; S.askBudget = true;
     S.over = {}; S.listen = null; S.makeup = 0; S.meas = null; S.ab = 1;
@@ -970,6 +973,27 @@ function* wavPieces(l, r, sr, bits) {
   }
 }
 
+const shortPath = (p) => { const h = String(p).replace(/^\/Users\/[^/]+/, "~"); if (h.length <= 44) return h; const seg = h.split("/").filter(Boolean); return `…/${seg.slice(-2).join("/")}`; };
+/** The export window's "Save to" line: the song's own folder unless Change picked another. */
+function showSaveTo() {
+  const el = $("exp-to");
+  if (!el) return;
+  const f = S.saveTo || S.from;
+  el.textContent = S.saveTo ? shortPath(S.saveTo) : S.from ? `${shortPath(S.from)} (same folder as the song)` : "You'll be asked (couldn't find the original)";
+  el.title = f || "";
+}
+async function changeSaveTo() {
+  const msg = $("exp-msg");
+  msg.textContent = "Choose a folder in the window that opened…";
+  try {
+    const r = await fetch("/api/pick-save", { method: "POST", headers: { "x-admin-token": TOKEN, "content-type": "application/json" }, body: JSON.stringify({ prompt: "Save the polished song in…", start: S.saveTo || S.from || "" }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    msg.textContent = "";
+    if (j.folder) { S.saveTo = j.folder; showSaveTo(); }
+  } catch (e) { msg.textContent = e.message; }
+}
+
 async function doExport() {
   const go = $("exp-go"), msg = $("exp-msg"), prog = $("exp-prog"), bar = prog.querySelector("i");
   go.disabled = true; prog.hidden = false; bar.style.width = "0%";
@@ -982,9 +1006,10 @@ async function doExport() {
     msg.textContent = "Rendering the whole song…";
     const id = ++S.measId, p = structuredClone(S.p); p.listen = null;
     const r = await ask(id, { type: "export", id, p }, [], (f) => (bar.style.width = `${Math.round(f * 90)}%`));
-    msg.textContent = `Rendered: ${r.lufs.toFixed(1)} LUFS, peak ${r.tp.toFixed(1)} dBTP. Choose where to save it…`;
+    const into = S.saveTo || S.from;
+    msg.textContent = `Rendered: ${r.lufs.toFixed(1)} LUFS, peak ${r.tp.toFixed(1)} dBTP. ${into ? "Saving…" : "Choose where to save it…"}`;
     const stem = S.name.replace(/\.[^.]+$/, ""), bits = S.fmt === "wav16" ? 16 : 24, headers = { "x-admin-token": TOKEN };
-    const save = `/api/polish/save?name=${encodeURIComponent(`${stem} (polished)`)}&fmt=${S.fmt === "mp3" ? "mp3" : "wav"}`;
+    const save = `/api/polish/save?name=${encodeURIComponent(`${stem} (polished)`)}&fmt=${S.fmt === "mp3" ? "mp3" : "wav"}${into ? `&into=${encodeURIComponent(into)}` : ""}`;
     // the WAV goes to Admin in pieces (see wavPieces), then one request asks where to save it
     const upId = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join(""), total = 44 + r.l.length * 2 * (bits / 8);
     let part = 0, sent = 0, whole = false;
@@ -1057,9 +1082,10 @@ function init() {
   $("drop-close").addEventListener("click", () => ($("drop").hidden = true));
   $("file").addEventListener("change", (e) => { openFile(e.target.files[0]); e.target.value = ""; });
   $("help").addEventListener("click", () => $("help-dlg").showModal()); $("help-close").addEventListener("click", () => $("help-dlg").close());
-  $("export").addEventListener("click", () => { document.querySelectorAll("#fmt button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.fmt === S.fmt))); $("exp-msg").textContent = ""; $("export-dlg").showModal(); });
+  $("export").addEventListener("click", () => { document.querySelectorAll("#fmt button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.fmt === S.fmt))); $("exp-msg").textContent = ""; showSaveTo(); $("export-dlg").showModal(); });
   $("fmt").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; S.fmt = b.dataset.fmt; save("fmt", S.fmt); document.querySelectorAll("#fmt button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); });
-  $("exp-go").addEventListener("click", doExport); $("exp-cancel").addEventListener("click", () => $("export-dlg").close());
+  $("exp-go").addEventListener("click", doExport);
+  $("exp-change").addEventListener("click", changeSaveTo); $("exp-cancel").addEventListener("click", () => $("export-dlg").close());
 
   // fix dial: drag up/down, wheel, arrows
   const dial = $("dial"); let dy = 0, df = 0, dd = false;

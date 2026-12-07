@@ -186,6 +186,34 @@ function pickFolder(prompt = "Choose a folder of voiceovers to clean", start = n
   });
 }
 
+/**
+ * Where an uploaded file came from on this Mac. A browser never tells the page a file's path, so Spotlight is asked
+ * for files with the same name; the one with the same size (and the same date, when the page knows it) is the
+ * original. Its folder becomes the default place to save the result, and may be written to like a picked folder.
+ * Null when nothing matches, or when equal copies sit in different folders and it can't tell which.
+ */
+const sourceFolders = new Set(); // folders found this way
+function findSourceFolder(name, size, mtime) {
+  const n = basename(String(name ?? ""));
+  const bytes = Number(size), when = Number(mtime);
+  if (!n || !Number.isFinite(bytes) || bytes <= 0) return null;
+  const q = `kMDItemFSName == "${n.replace(/["\\*]/g, (c) => `\\${c}`)}"`;
+  const r = spawnSync("mdfind", ["-onlyin", homedir(), q], { encoding: "utf8", timeout: 8000 });
+  const ours = [tmpdir(), IMG_INBOX, IMG_OUT, join(homedir(), ".Trash"), join(homedir(), "Library")].map((p) => resolve(p));
+  const hits = String(r.stdout ?? "").split("\n").filter(Boolean).map((p) => resolve(p))
+    .filter((p) => !ours.some((o) => p.startsWith(o + sep)))
+    .map((p) => { try { const s = statSync(p); return s.isFile() && s.size === bytes ? { p, off: Number.isFinite(when) && when > 0 ? Math.abs(s.mtimeMs - when) : 0 } : null; } catch { return null; } })
+    .filter((h) => h && h.off < 2000);
+  if (!hits.length) return null;
+  const best = Math.min(...hits.map((h) => h.off));
+  const folders = [...new Set(hits.filter((h) => h.off - best < 1).map((h) => dirname(h.p)))];
+  if (folders.length !== 1) return null;
+  sourceFolders.add(folders[0]);
+  return folders[0];
+}
+/** A folder the page may save into: one found by findSourceFolder or chosen in the Mac's folder dialog. */
+const mayWrite = (folder) => { const f = resolve(String(folder ?? "")); return (sourceFolders.has(f) || voPicked.has(f)) && existsSync(f) ? f : null; };
+
 function probe(file) {
   return new Promise((done) => {
     const child = spawn("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]);
@@ -269,7 +297,7 @@ async function polishUpload(req, id, part) {
 
 /** Export: asks where to save the WAV the page sent (in pieces: id; or whole, as the request body), then writes WAV or
  *  MP3 under a safe, unused name. */
-async function polishSave(req, rawName, fmt, id) {
+async function polishSave(req, rawName, fmt, id, into) {
   if (fmt !== "wav" && fmt !== "mp3") throw new Error("Unknown format.");
   const stem = basename(String(rawName ?? "")).replace(/[\u0000-\u001f/\\:]/g, "").replace(/^\.+/, "").slice(0, 150) || "polished";
   const sent = id ? polishUploads.get(id) : null;
@@ -282,7 +310,7 @@ async function polishSave(req, rawName, fmt, id) {
     readSync(fd, hb, 0, 12, 0); closeSync(fd);
     const head = hb.toString("latin1");
     if (!head.startsWith("RIFF") || head.slice(8, 12) !== "WAVE") throw new Error("That isn't a WAV file.");
-    const folder = await pickFolder("Save the polished song in…", polishLastSave && existsSync(polishLastSave) ? polishLastSave : null);
+    const folder = mayWrite(into) ?? await pickFolder("Save the polished song in…", polishLastSave && existsSync(polishLastSave) ? polishLastSave : null);
     if (!folder) return { folder: null };
     let to = join(folder, `${stem}.${fmt}`);
     for (let n = 2; existsSync(to); n++) to = join(folder, `${stem} ${n}.${fmt}`);
@@ -454,14 +482,41 @@ function imgTrash(name) {
   return { ok: true };
 }
 
-/** Download: asks where to save (the Mac's folder window), then moves the chosen results there. */
-async function imgSave(names) {
+/** Where each uploaded image came from (its name in To upscale, without extension → folder), kept beside the
+ *  IMAGES folders so it survives an Admin restart. */
+const IMG_SOURCES = join(dirname(IMG_INBOX), ".sources.json");
+const imgSources = () => { try { return JSON.parse(readFileSync(IMG_SOURCES, "utf8")); } catch { return {}; } };
+function imgRemember(stem, folder) {
+  const all = imgSources();
+  if (folder) all[stem] = folder; else delete all[stem];
+  writeFileSync(IMG_SOURCES, JSON.stringify(all, null, 1));
+}
+/** The folder a finished image's original came from: "<name> (x4).png" belongs to "<name>". */
+function imgSourceOf(result) {
+  const stem = parse(result).name.replace(/ \((?:x\d|8K|enhanced)\)$/i, "");
+  const f = imgSources()[stem];
+  if (!f || !existsSync(f)) return null;
+  sourceFolders.add(resolve(f));
+  return resolve(f);
+}
+
+/** Download: each result goes into the folder its original came from, or into `into` when Change picked one;
+ *  results whose original can't be found ask where to save (the Mac's folder window). */
+async function imgSave(names, into) {
   const files = (Array.isArray(names) ? names : []).slice(0, 300).map(imgResult);
   if (!files.length) throw new Error("Nothing to download.");
-  const folder = await pickFolder(`Save ${files.length > 1 ? `the ${files.length} upscaled images` : "the upscaled image"} in…`, imgLastSave && existsSync(imgLastSave) ? imgLastSave : null);
-  if (!folder) return { folder: null, saved: [] };
-  const saved = [];
+  const chosen = into ? mayWrite(into) : null;
+  if (into && !chosen) throw new Error("Choose the folder again.");
+  let asked;
+  const saved = [], folders = new Set();
   for (const from of files) {
+    let folder = chosen ?? imgSourceOf(basename(from));
+    if (!folder) {
+      if (asked === undefined) asked = await pickFolder(`Save ${files.length > 1 ? "the upscaled images" : "the upscaled image"} in…`, imgLastSave && existsSync(imgLastSave) ? imgLastSave : null);
+      if (!asked) continue;
+      folder = asked;
+    }
+    folders.add(folder);
     if (resolve(dirname(from)) === resolve(folder)) { saved.push(basename(from)); continue; }
     const { name, ext } = parse(from);
     let to = join(folder, `${name}${ext}`);
@@ -474,13 +529,15 @@ async function imgSave(names) {
     }
     saved.push(basename(to));
   }
-  imgSavedTo.add(resolve(folder));
+  for (const f of folders) imgSavedTo.add(resolve(f));
+  if (!folders.size) return { folder: null, saved: [] };
+  const folder = [...folders].at(-1);
   imgLastSave = folder;
-  return { folder, saved };
+  return { folder, folders: [...folders], saved };
 }
 
 /** Saves an uploaded image into To upscale under a safe, unused name. */
-async function imgUpload(req, rawName) {
+async function imgUpload(req, rawName, size, mtime) {
   const { name: stem, ext } = parse(basename(String(rawName ?? "")).replace(/[\u0000-\u001f/\\:]/g, "").replace(/^\.+/, ""));
   if (!stem || !IMG_KINDS.has(ext.toLowerCase())) throw new Error("Only JPG, PNG, WebP, HEIC or TIFF images can be uploaded.");
   if (Number(req.headers["content-length"] ?? 0) > 500 * 1024 ** 2) throw new Error("That image is over 500 MB.");
@@ -494,6 +551,7 @@ async function imgUpload(req, rawName) {
     rmSync(to, { force: true });
     throw e;
   }
+  imgRemember(parse(to).name, findSourceFolder(rawName, size, mtime)); // where it came from: the default place to save its result
   return basename(to);
 }
 
@@ -883,14 +941,17 @@ createServer(async (req, res) => {
     if (req.headers["x-admin-token"] !== TOKEN) return send(res, 403, { error: "Reload the page." });
     if (req.method === "POST" && url.pathname === "/api/convert/upload") { const q = url.searchParams; return send(res, 200, await convert.upload(req, q.get("id"), q.get("part"), q.get("name"), q.get("last"))); }
     if (req.method === "POST" && url.pathname === "/api/convert/forget") return send(res, 200, convert.forget((await body(req)).id));
-    if (req.method === "POST" && url.pathname === "/api/convert/folder") return send(res, 200, await convert.chooseFolder(pickFolder));
+    if (req.method === "POST" && url.pathname === "/api/convert/folder") return send(res, 200, await convert.chooseFolder(pickFolder, (await body(req)).start));
     if (req.method === "GET" && url.pathname === "/api/convert/folder") return send(res, 200, convert.lastChosen());
-    if (req.method === "POST" && url.pathname === "/api/convert/start") return send(res, 200, convert.start(await body(req)));
+    if (req.method === "POST" && url.pathname === "/api/convert/start") { const b = await body(req); if (mayWrite(b.folder)) convert.allow(b.folder); return send(res, 200, convert.start(b)); }
+    // the folder an uploaded file came from (the default place to save), and the Mac's folder dialog to change it
+    if (req.method === "GET" && url.pathname === "/api/where") { const q = url.searchParams; return send(res, 200, { folder: findSourceFolder(q.get("name"), q.get("size"), q.get("mtime")) }); }
+    if (req.method === "POST" && url.pathname === "/api/pick-save") { const b = await body(req); return send(res, 200, { folder: await pickFolder(String(b.prompt || "Save in…").slice(0, 120), b.start && existsSync(String(b.start)) ? String(b.start) : null) }); }
     if (req.method === "GET" && url.pathname === "/api/convert/status") return send(res, 200, convert.status(url.searchParams.get("job")));
     if (req.method === "POST" && url.pathname === "/api/convert/stop") return send(res, 200, convert.stop((await body(req)).job));
     if (req.method === "POST" && url.pathname === "/api/convert/reveal") return send(res, 200, convert.reveal((await body(req)).path));
     if (req.method === "POST" && url.pathname === "/api/polish/upload") return send(res, 200, await polishUpload(req, url.searchParams.get("id"), url.searchParams.get("part")));
-    if (req.method === "POST" && url.pathname === "/api/polish/save") return send(res, 200, await polishSave(req, url.searchParams.get("name"), url.searchParams.get("fmt"), url.searchParams.get("id")));
+    if (req.method === "POST" && url.pathname === "/api/polish/save") return send(res, 200, await polishSave(req, url.searchParams.get("name"), url.searchParams.get("fmt"), url.searchParams.get("id"), url.searchParams.get("into")));
     if (req.method === "POST" && url.pathname === "/api/polish/vocals") return send(res, 200, await polishVocals(req, url.searchParams.get("name")));
     if (req.method === "POST" && url.pathname === "/api/polish/decode") return void (await polishDecode(req, res, url.searchParams.get("name")));
     if (req.method === "POST" && url.pathname === "/api/polish/reveal") {
@@ -934,14 +995,14 @@ createServer(async (req, res) => {
       return send(res, 200, { ok: true });
     }
     if (req.method === "GET" && url.pathname === "/api/img/files") return send(res, 200, imgList());
-    if (req.method === "GET" && url.pathname === "/api/img/results") return send(res, 200, imgList(IMG_OUT));
+    if (req.method === "GET" && url.pathname === "/api/img/results") { const r = imgList(IMG_OUT); for (const f of r.files) f.from = imgSourceOf(f.name); return send(res, 200, r); }
     if (req.method === "GET" && url.pathname === "/api/img/thumb") {
       const thumb = imgThumb(url.searchParams.get("name"));
       res.writeHead(200, { "content-type": "image/jpeg", "content-length": statSync(thumb).size, "cache-control": "no-store" });
       return void (await pipeline(createReadStream(thumb), res));
     }
-    if (req.method === "POST" && url.pathname === "/api/img/upload") return send(res, 200, { name: await imgUpload(req, url.searchParams.get("name")) });
-    if (req.method === "POST" && url.pathname === "/api/img/save") return send(res, 200, await imgSave((await body(req)).names));
+    if (req.method === "POST" && url.pathname === "/api/img/upload") { const q = url.searchParams; return send(res, 200, { name: await imgUpload(req, q.get("name"), q.get("size"), q.get("mtime")) }); }
+    if (req.method === "POST" && url.pathname === "/api/img/save") { const b = await body(req); return send(res, 200, await imgSave(b.names, b.into)); }
     if (req.method === "POST" && url.pathname === "/api/img/remove") return send(res, 200, imgTrash((await body(req)).name));
     if (req.method === "POST" && url.pathname === "/api/vo/audition") {
       const { src, file } = await body(req);
