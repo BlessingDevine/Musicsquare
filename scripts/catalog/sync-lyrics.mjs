@@ -5,7 +5,7 @@
 //
 //   node scripts/catalog/sync-lyrics.mjs                 time every song with lyrics, write the review list
 //   node scripts/catalog/sync-lyrics.mjs --upload        ...and save the timings (song_lyrics.synced)
-//   node scripts/catalog/sync-lyrics.mjs --only "Lea Babi"   just one artist (or a song title)
+//   node scripts/catalog/sync-lyrics.mjs --only "Lea Babi"   just one artist (or a song title, or part of the file path, e.g. "/Turkiye/")
 //   node scripts/catalog/sync-lyrics.mjs --hold "Lea Babi"   time them but don't upload (lyrics being checked)
 //   add --show to print every line with its time
 //   add --lang sw to listen in another language (Swahili songs, e.g. Fizz); default en
@@ -66,7 +66,7 @@ for (let from = 0; ; from += 1000) {
 }
 const songs = rows
   .map((r) => ({ ...r, title: r.songs?.title, artist: r.songs?.artists?.artist_name ?? "", path: r.songs?.source_path, stream: r.songs?.song_files?.find((f) => f.file_type === "mp3" && f.is_public)?.storage_key }))
-  .filter((r) => r.path && (!ONLY || matches(ONLY)(r.artist) || matches(ONLY)(r.title)))
+  .filter((r) => r.path && (!ONLY || matches(ONLY)(r.artist) || matches(ONLY)(r.title) || r.path.normalize("NFC").includes(ONLY.normalize("NFC"))))
   .sort((a, b) => a.artist.localeCompare(b.artist) || a.title.localeCompare(b.title));
 
 const SECTION = /^(intro|verse(?:\s*\d+)?|pre-?chorus|chorus|post-?chorus|bridge|hook|outro|interlude|refrain|breakdown|drop|break|final chorus)\b/i;
