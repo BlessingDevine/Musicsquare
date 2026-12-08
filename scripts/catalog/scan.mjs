@@ -14,6 +14,7 @@
 // LABELS/ (one layout):
 //   LABELS/<Label - Genre, Genre>/Artists/<Artist>/Songs/[<Album>/]<Title>.mp3
 //   LABELS/<Label - Genre>/Compilations/<Name>/Songs/[<Album>/]<Title>.mp3   (credited to <Name>)
+//   LABELS/<Label - Genre>/Compilations/<Name>/<Nation>/Songs/<Album>/<Title>.mp3 (credited to <Name>; Lyrics/ beside Songs/)
 //   LABELS/<Label - Genre>/Compilations/<Album>/<Title>.mp3                  (credited to the label)
 //   with Photos/, Videos/, Lyrics/ beside Songs/, and the label's Cover/Logo in Artwork/.
 //
@@ -168,6 +169,9 @@ export function parseTitle(file) {
 async function* walk(dir) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     if (entry.name.startsWith(".")) continue;
+    // Unzipped LANDR downloads ("LANDR-2026-12-08-06-10-26/") are raw masters waiting to be
+    // renamed and filed: never catalogue them where they land.
+    if (entry.isDirectory() && /^LANDR-/.test(entry.name)) continue;
     const p = join(dir, entry.name);
     if (entry.isDirectory()) yield* walk(p);
     else if (AUDIO.has(extname(entry.name).toLowerCase())) yield p;
@@ -199,7 +203,10 @@ export const SONG_TITLES = JSON.parse(
 export function ownerOf(sourcePath) {
   const parts = sourcePath.split("/");
   if (parts[0] === "LABELS") {
-    // LABELS/<Label>/Artists|Compilations/<Name>/… — the Name folder owns it.
+    // LABELS/<Label>/Artists|Compilations/<Name>/… — the Name folder owns it. A series split by
+    // nation (Compilations/World FRSH/<Nation>/Songs|Lyrics/…): the nation folder owns its own
+    // Songs and Lyrics.
+    if (parts[2] === "Compilations" && parts[4] !== "Songs" && parts[5] === "Songs") return parts.slice(0, 5).join("/");
     return parts.length >= 5 && /^(Artists|Compilations)$/.test(parts[2]) ? parts.slice(0, 4).join("/") : null;
   }
   const music = parts.findIndex((p) => p.toUpperCase() === "MUSIC");
@@ -265,6 +272,12 @@ function parseLabelsPath(file) {
     const name = parts[3].trim();
     artist = { name, slug: slugify(name) };
     between = parts.slice(5, -1);
+  } else if (parts[2] === "Compilations" && parts[5] === "Songs") {
+    // Compilations/<Series>/<Nation>/Songs/<Album>/file: credited to the series (World FRSH).
+    if (parts.length < 7) return null;
+    const name = parts[3].trim();
+    artist = { name, slug: slugify(name) };
+    between = parts.slice(6, -1);
   } else if (parts[2] === "Compilations") {
     between = parts.slice(3, -1); // a label compilation: the folder is the album
   } else {
