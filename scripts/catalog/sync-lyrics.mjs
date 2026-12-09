@@ -52,7 +52,7 @@ mkdirSync(work, { recursive: true });
 
 const db = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SECRET_KEY, { auth: { persistSession: false } });
 // Any script's letters count (Arabic too): marks and harakat are dropped, Arabic alef/ta marbuta/ya forms folded.
-const norm = (s) => s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[\u0671]/g, "\u0627").replace(/\u0629/g, "\u0647").replace(/\u0649/g, "\u064A").replace(/[^\p{L}\p{N}']/gu, "").replace(/'/g, "");
+const norm = (s) => s.normalize("NFKD").replace(/[\p{M}\u0640]/gu, "").toLowerCase().replace(/[\u0671]/g, "\u0627").replace(/\u0629/g, "\u0647").replace(/\u0649/g, "\u064A").replace(/[^\p{L}\p{N}']/gu, "").replace(/'/g, "");
 const words = (s) => s.split(/\s+/).map(norm).filter(Boolean);
 const matches = (q) => (s) => norm(s).includes(norm(q));
 
