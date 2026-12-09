@@ -220,7 +220,7 @@ export const WEEK: Block[][] = [
   ],
   // Tuesday
   [
-    { start: 0, end: 3, label: "French Mix" },
+    { start: 0, end: 3, label: "Around The World" },
     { start: 3, end: 5, label: "Afro Mix" },
     { start: 5, end: 7, label: "R&B" },
     { start: 7, end: 9, label: "Country" },
@@ -250,7 +250,7 @@ export const WEEK: Block[][] = [
   ],
   // Thursday
   [
-    { start: 0, end: 3, label: "French Mix" },
+    { start: 0, end: 3, label: "Around The World" },
     { start: 3, end: 5, label: "Afro Mix" },
     { start: 5, end: 7, label: "Pop" },
     { start: 7, end: 9, label: "Hip Hop" },
@@ -279,7 +279,7 @@ export const WEEK: Block[][] = [
   ],
   // Saturday
   [
-    { start: 0, end: 3, label: "French Mix" },
+    { start: 0, end: 3, label: "Around The World" },
     { start: 3, end: 5, label: "Afro Mix" },
     { start: 5, end: 7, label: "Dancehall & Reggae" },
     { start: 7, end: 9, label: "Trapsoul" },
@@ -305,6 +305,7 @@ export const FAMILIES: Record<string, string[]> = {
   "Rock": ["Rock Mix"],
   "Late night & Sunday": [
     "French Mix",
+    "Around The World",
     "Lounge",
     "Lofi",
     "Piano",
@@ -336,6 +337,7 @@ export const SHOWS: Record<string, { name: string; genre: string }> = {
   "Country": { name: "Back Roads", genre: "Country" },
   "Rock Mix": { name: "Riot Hour", genre: "Rock" },
   "Lounge": { name: "Passport Lounge", genre: "Lounge · World" },
+  "Around The World": { name: "Around The World", genre: "World FRSH · French · Turkish · Arabic" },
   "Lofi": { name: "Soft Focus", genre: "Lofi · Piano" },
   "Piano": { name: "Quiet Keys", genre: "Piano · Relaxing" },
   "Sunday House": { name: "Weekend House", genre: "House" },
