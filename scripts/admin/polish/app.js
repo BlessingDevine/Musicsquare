@@ -174,6 +174,8 @@ function resolve(withTrim = true) {
   p.warmth.character = S.character;
   restrain(p, S.restraint); // a full, warm song: the low-end cuts held back so the polish doesn't thin it
   for (const [path, v] of Object.entries(S.over)) setP(p, path, v);
+  // De-noise and Leveler are gone (Robert, 2026-12-11). Stereo has no card of its own: the Width slider runs it.
+  p.denoise.on = false; p.level.on = false; p.stereo.on = true;
   p.reso.nodes = ringNodes(S.an, p.reso.from); // (after your changes: From is a knob)
   if (withTrim) withTopTrim(p, S.topTrim); // keep the top steady: cuts the worker found by measuring
   p.out.makeup = S.makeup;
@@ -191,8 +193,6 @@ const F = {
 };
 const MODS = [
   { id: "declip", name: "De-clip", c: "--c-clip", listen: "declip", knobs: [kn("declip.depth", "Reach", 0, 3, "reach"), kn("declip.amount", "Amount", 0, 1, "pct")] },
-  { id: "denoise", name: "De-noise", c: "--c-noise", listen: "denoise", knobs: [
-      kn("denoise.amount", "Amount", 0, 18, "dbu"), kn("denoise.thresh", "Threshold", -6, 6, "db"), kn("denoise.from", "From", 1000, 6000, "hz", { log: true })] },
   { id: "reso", name: "Reso", c: "--c-reso", listen: "reso", knobs: [
       kn("reso.depth", "Depth", 0, 2, "pct"), kn("reso.q", "Sharpness", 6, 24, "q"), kn("reso.sens", "Sensitivity", -6, 6, "db"), kn("reso.from", "From", 1000, 6000, "hz", { log: true })] },
   { id: "low", name: "Low tighten", c: "--c-low", listen: "low", knobs: [
@@ -217,9 +217,6 @@ const MODS = [
   { id: "punch", name: "Punch", c: "--c-punch", knobs: [kn("punch.attack", "Attack", -6, 6, "db"), kn("punch.sustain", "Sustain", -6, 6, "db")],
     opts: [{ path: "punch.band", items: [["full", "Full"], ["low", "Low"], ["snare", "Snare"], ["high", "High"]] }] },
   { id: "warmth", name: "Warmth", c: "--c-warmth", knobs: [kn("warmth.drive", "Drive", 0, 1, "pct"), kn("warmth.tone", "Tone", -3, 3, "db")], effective: true },
-  { id: "stereo", name: "Stereo", c: "--c-stereo", knobs: [
-      kn("stereo.width", "Width", 0, 2, "pct"), kn("stereo.stabilize", "Stabilise", 0, 6, "dbu"), kn("stereo.from", "From", 500, 8000, "hz", { log: true }), kn("stereo.thresh", "Thresh", 0, 6, "dbu")] },
-  { id: "level", name: "Leveler", c: "--c-level", knobs: [kn("level.allowance", "Allowance", 0.5, 6, "lu"), kn("level.amount", "Amount", 0, 1, "pct"), kn("level.range", "Range", 0, 8, "dbu")] },
   { id: "out", name: "Output", c: "--c-out", noToggle: true, knobs: [kn("out.target", "Target", -20, -8, "lufs", { dimIf: (p) => p.out.match !== "target" }), kn("out.gain", "Output", -12, 12, "db"), kn("out.mix", "Dry/Wet", 0, 1, "pct"), kn("out.ceiling", "Ceiling", -3, 0, "tp")],
     opts: [{ path: "out.match", items: [["target", "To target"], [true, "Match original"], ["full", "Match fully"], [false, "No match"]] }] },
 ];
@@ -239,7 +236,7 @@ const LUFS_HTML = `<div class="lufs" id="lufs" role="img" aria-label="Loudness o
   <div class="lrow"><span class="lk">IN</span><div class="ltrack"><i id="lufs-in"></i><u id="lufs-in-m" hidden></u><b class="ltarget" hidden></b></div><span class="lnum num" id="lufs-in-n">—</span></div>
   <div class="lrow"><span class="lk">OUT</span><div class="ltrack"><i id="lufs-out"></i><u id="lufs-out-m" hidden></u><b class="ltarget" hidden></b></div><span class="lnum num" id="lufs-out-n">—</span></div>
   <div class="lcap" id="lufs-cap">LUFS</div></div>`;
-const LISTEN_OF = { declip: "declip", denoise: "denoise", reso: "reso", low: "low", mud: "mud", vocal: "vocal", fizz: "fizz", fizz2: "fizz" }; // which module each Listen belongs to
+const LISTEN_OF = { declip: "declip", reso: "reso", low: "low", mud: "mud", vocal: "vocal", fizz: "fizz", fizz2: "fizz" }; // which module each Listen belongs to
 function knobHTML(d) {
   return `<div class="knob" data-path="${d.path}" role="slider" tabindex="0" aria-label="${esc(d.label)}" aria-valuemin="${d.min}" aria-valuemax="${d.max}">
     <svg viewBox="0 0 44 44" aria-hidden="true"><path class="track" d="${arcPath(A0, A1)}" stroke-width="3.5" fill="none" stroke-linecap="round"/>
@@ -572,7 +569,6 @@ function paintReadout() {
     cell("OUT", m ? `${num(pol)} LUFS` : "—", "Loudness of the polished song"),
     cell("PEAK", m ? `${num(peakNow())} dBTP` : "—", "Highest true peak of the polished song"),
     cell("CORR", num(m ? m.out.corr : an.corr, 2), "Stereo correlation: 1 = mono, near 0 = very wide, below 0 = phase trouble"),
-    cell("LEVELER", m ? cutDb(m.stats.levMax) : "—", "The most the leveler turned a loud part down"),
     cell("GAIN", sdb(S.makeup), "Gain on the way out: down to the target loudness, or to match the original, plus your Output knob"),
     cell("CHANGE", m ? `${num(m.out.change)} dB` : "—", "How far the sound moved on average, band by band and moment by moment, at equal loudness (volume alone doesn't count): under 0.5 dB is subtle, over 1.5 dB is a lot"),
     `<span class="chip" title="The limiter keeps true peaks under this">CEILING ${num(S.p.out.ceiling)} dBTP</span>`,
