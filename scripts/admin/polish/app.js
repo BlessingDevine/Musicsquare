@@ -334,7 +334,10 @@ function smartSum(p, st) {
   const sub = st && st.n ? `At work ${share((st.smartBusy ?? 0) / st.n)} of the song` : "Keeps every section balanced";
   if (!p.smart.on || p.smart.amount <= 0) return { sum: "Off", sub: "Keeps every section balanced", act: 0 };
   if (!p.smart.ref) return { sum: "Measures when a song opens", sub, act: 0 };
-  if (st && st.smartMax > 0.3) return { sum: `Most ${sdb(st.smartG)} at ${hz(st.smartF)} around ${fmtTime(st.smartAt)}`, sub, act: clamp(stat("smart") / 1.2, 0, 1) };
+  if (st && st.smartMax > 0.3) {
+    const parts = [st.smartCut > 0.3 ? `${sdb(-st.smartCut)} at ${hz(st.smartCutF)} (${fmtTime(st.smartCutAt)})` : "", st.smartLift > 0.3 ? `${sdb(st.smartLift)} at ${hz(st.smartLiftF)} (${fmtTime(st.smartLiftAt)})` : ""].filter(Boolean);
+    return { sum: `Up to ${parts.join(" · ")}`, sub, act: clamp(stat("smart") / 1.2, 0, 1) };
+  }
   const d = S.an.smart?.drift;
   return { sum: d && Math.abs(d.dev) > 1.5 ? `Tone drifts ${sdb(d.dev)} at ${hz(d.f)} around ${fmtTime(d.t)}` : "Tone steady through the song", sub, act: 0 };
 }

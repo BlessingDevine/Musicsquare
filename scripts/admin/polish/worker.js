@@ -1,6 +1,6 @@
 // Squaredrum Polish: the offline side. Keeps the song here, listens to the whole thing once (analyse), and renders
 // the chain over all of it to measure the result or to export it. Started by app.js as a module worker.
-import { Biquad, biquadDb, Chain, DB, Env, kWeight, makeFFT, NR_F, restrain, RingDet, SMART_ABSENT, SMART_DEAD, SMART_F, SMART_Q, TONE_BANDS, TOP_SHELF, withTopTrim } from "./dsp.js";
+import { Biquad, biquadDb, Chain, DB, Env, kWeight, makeFFT, NR_F, restrain, RingDet, SMART_ABSENT, SMART_DEAD, SMART_F, SMART_Q, smartDev, TONE_BANDS, TOP_SHELF, withTopTrim } from "./dsp.js";
 
 let L = null, R = null, SR = 48000, AN = null, BANDS = null, makeupEst = null; // makeupEst: the output gain the last measure settled on (null: none yet) // BANDS: the original's band energies over time (see moved())
 let reachEst = null; // how far one dB of top trim moves each top slice on this song, as measuring found it (null: not found yet; see the measure loop)
@@ -345,7 +345,7 @@ function bandEnv(l, r, sr, freq, q, att, rel) {
  *  does. lvl = the song's usual level (dB, the octaves summed), ref = each octave's share (dB) over the main body of the
  *  song (within 3 dB of lvl). drift: where a loud part strays furthest from it; late: the last minute against it. */
 function smartRef(l, r, sr) {
-  const nB = SMART_F.length, hb = Math.round(sr * 0.4), det = SMART_F.map((f) => new Biquad().set("bp", f, SMART_Q, 0, sr));
+  const nB = SMART_F.length, hb = Math.round(sr * 0.4), det = SMART_F.map((f, b) => new Biquad().set("bp", f, SMART_Q[b], 0, sr));
   const blocks = [];
   for (let o = 0; o + hb <= l.length; o += hb) {
     const ms = new Float64Array(nB);
@@ -357,16 +357,16 @@ function smartRef(l, r, sr) {
   const tot = sm.map((ms) => 10 * Math.log10(ms.reduce((a, v) => a + v, 0) / W + 1e-20));
   const top = Math.max(...tot, -200), live = tot.filter((v) => v > top - 40);
   const lvl = pct(live, 0.5);
-  const share = (ms) => { let t = 0; for (const v of ms) t += v; return Array.from(ms, (v) => 10 * Math.log10((v + 1e-20) / (t + 1e-20))); };
+  const levels = (ms) => Array.from(ms, (v) => 10 * Math.log10(v / W + 1e-20)); // each band's level, dB (sums of W blocks → mean)
   const body = sm.filter((_, i) => tot[i] >= lvl - 3 && tot[i] <= lvl + 6);
-  const ref = SMART_F.map((_, b) => body.reduce((a, ms) => a + share(ms)[b], 0) / Math.max(1, body.length));
+  const ref = SMART_F.map((_, b) => body.reduce((a, ms) => a + levels(ms)[b], 0) / Math.max(1, body.length));
   let drift = { t: 0, f: 0, dev: 0 };
   const late = new Float64Array(nB); let lateN = 0, lateFrom = Math.max(0, sm.length - Math.round(60 / 0.4));
   sm.forEach((ms, i) => {
     if (tot[i] < lvl - 10) return;
-    const sh = share(ms), body = tot[i] >= lvl - 3; // (the drift report looks at full sections only)
-    for (let b = 0; b < nB; b++) { const d = sh[b] - ref[b]; if (!body || d < -SMART_ABSENT) continue; if (Math.abs(d) - SMART_DEAD > Math.abs(drift.dev) - SMART_DEAD && Math.abs(d) > Math.abs(drift.dev)) drift = { t: i * 0.4, f: SMART_F[b], dev: d }; }
-    if (i >= lateFrom) { for (let b = 0; b < nB; b++) late[b] += sh[b] - ref[b]; lateN++; }
+    const dv = smartDev(levels(ms), ref, new Array(nB)), body = tot[i] >= lvl - 3; // (the drift report looks at full sections only)
+    for (let b = 0; b < nB; b++) { const d = dv[b]; if (!body || d < -SMART_ABSENT) continue; if (Math.abs(d) - SMART_DEAD > Math.abs(drift.dev) - SMART_DEAD && Math.abs(d) > Math.abs(drift.dev)) drift = { t: i * 0.4, f: SMART_F[b], dev: d }; }
+    if (i >= lateFrom) { for (let b = 0; b < nB; b++) late[b] += dv[b]; lateN++; }
   });
   return { ref, lvl, drift, late: Array.from(late, (v) => (lateN ? v / lateN : 0)) };
 }

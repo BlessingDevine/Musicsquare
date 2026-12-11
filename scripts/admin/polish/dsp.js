@@ -358,16 +358,26 @@ export class RingDet {
 }
 
 export const TONE_BANDS = [40, 80, 160, 315, 630, 1250, 2500, 5000, 10000, 16000];
-// Smart EQ: follows the tone through the song. The worker measures the song's usual balance (smart.ref: each octave's
-// share of the sound, dB, over the main body of the song); the chain listens to the same octaves over a few seconds and,
-// when a section drifts away from that balance (a late build that turns bright or muddy), eases each octave back.
+// Smart EQ: follows the tone through the song. The worker measures the song's usual balance (smart.ref: each band's
+// level, dB, averaged over the main body of the song); the chain listens to the same bands over a few seconds and, when
+// a section drifts away from that balance (a late build that turns bright, boxy or hollow), eases each band back. Each
+// band is judged on its own (its change against the median change of all bands), so loud bass can't hide the mids.
+// Half-octave bands from 250 Hz to 2.5 kHz, where the voice and most instruments live; octaves at the ends.
 // Slow (seconds), a dead band so small wobbles are left alone, at most ±max dB, never boosts above 1.2 kHz, and it holds
 // still in quiet parts (gate dB under the song's level), so intros, breakdowns and fade-outs keep their own colour.
-export const SMART_F = [80, 160, 315, 630, 1250, 2500, 5000, 10000];
-export const SMART_Q = 1.4, SMART_STEP = 128, SMART_DEAD = 0.75;
+export const SMART_F = [80, 160, 250, 400, 630, 1000, 1600, 2500, 5000, 10000];
+export const SMART_Q = [1.4, 1.4, 2.1, 2.1, 2.1, 2.1, 2.1, 2.1, 1.4, 1.4];    // the ears: an octave or half an octave wide
+export const SMART_BQ = [1.0, 1.0, 1.4, 1.4, 1.4, 1.4, 1.4, 1.4, 1.0, 1.0];   // the bells, matched to the spacing
+export const SMART_W = [0.5, 0.5, 1, 1, 1, 1, 1, 1, 1, 1];                   // how hard each band is steered: the lows half (drops and fills are the song, not drift)
+export const SMART_STEP = 128, SMART_DEAD = 0.5;
+/** Each band's drift (dB) from the usual balance: its change against the median change of all bands. */
+export function smartDev(lv, ref, out) {
+  const d = lv.map((v, b) => v - ref[b]), m = [...d].sort((a, b) => a - b), med = (m[(m.length - 1) >> 1] + m[m.length >> 1]) / 2;
+  for (let b = 0; b < d.length; b++) out[b] = d[b] - med;
+  return out;
+}
 export const SMART_ABSENT = 6; // an octave this far under its usual share is an instrument that sat out (a breakdown with no kick): not lifted
-/** Each octave's share of the sound (dB) from its mean squares. */
-export function smartShares(ms) { let t = 0; for (const v of ms) t += v; return Array.from(ms, (v) => 10 * Math.log10((v + 1e-20) / (t + 1e-20))); }
+
 export const FIZZ_Q = { narrow: 4, normal: 2, wide: 1 };
 /** Holds the low-end cuts back (rs 0.3…1) on a song so full that they would thin it out: boom, mud and the tone cuts
  *  below 1.2 kHz. Values you set yourself (locked: their paths) are left alone. */
@@ -401,7 +411,7 @@ export function defaultParams() {
     reso: { on: true, nodes: [], depth: 1, q: 14, sens: 0, from: 1500 },
     low: { on: true, hp: 30, slope: 12, monoBelow: 120, mono: 0.8, boomFreq: 70, boomCut: 2, boomThresh: -12 },
     tone: { on: true, amount: 1, gains: TONE_BANDS.map(() => 0), top: 0 }, // top: the top trim (dB, ≤ 0), set by measuring
-    smart: { on: true, amount: 0.8, max: 3, speed: 3, gate: 10, ref: null, lvl: -30 }, // ref/lvl: measured by the worker
+    smart: { on: true, amount: 1, max: 3, speed: 6, gate: 10, ref: null, lvl: -30 }, // ref/lvl: measured by the worker
     mud: { on: true, freq: 320, q: 1, depth: 0, thresh: -22, dynamic: true },
     vocal: { on: true, freq: 2700, presence: 0.3, tail: 0, tailRelease: 180 },
     fizz: { on: true, freq: 10200, thresh: -31, max: 4, attack: 1, release: 60, width: "normal", band2: false, freq2: 4500, thresh2: -30, max2: 3 },
@@ -472,7 +482,7 @@ export class Chain {
     this.meterOn = false; this.lmBlk = Math.round(0.1 * sr); this.lmIn = new Float64Array(30); this.lmOut = new Float64Array(30);
     this.lmI = 0; this.lmO = 0; this.lmC = 0; this.lmP = 0; this.lmFill = 0;
     // smart EQ: each octave's mean square, the gain it aims for, the gain now, the gain the bells were last set to (dB)
-    this.sm = { ms: new Float64Array(SMART_F.length), tg: new Float64Array(SMART_F.length), g: new Float64Array(SMART_F.length), set: new Float64Array(SMART_F.length).fill(NaN), c: 0, t: 0, now: 0, ready: false };
+    this.sm = { ms: new Float64Array(SMART_F.length), lv: new Float64Array(SMART_F.length), dv: new Float64Array(SMART_F.length), tg: new Float64Array(SMART_F.length), g: new Float64Array(SMART_F.length), set: new Float64Array(SMART_F.length).fill(NaN), c: 0, t: 0, now: 0, ready: false };
     this.stats = null;
     this.setParams(defaultParams());
   }
@@ -508,9 +518,9 @@ export class Chain {
     f.topShelf.forEach((b) => b.set("highshelf", TOP_SHELF.f, TOP_SHELF.q, p.tone.top ?? 0, sr)); this.topActive = (p.tone.top ?? 0) < -0.01;
     const sp = p.smart ?? {};
     this.smartActive = !!sp.on && sp.amount > 0 && Array.isArray(sp.ref) && sp.ref.length === SMART_F.length;
-    SMART_F.forEach((fc, i) => f.smartDet[i].set("bp", fc, SMART_Q, 0, sr));
-    this.smK = coef(Math.max(0.5, sp.speed || 3) * 1000, sr);                          // the ear: an average over `speed` seconds
-    this.smG = Math.exp(-SMART_STEP / (Math.max(0.5, sp.speed || 3) * 0.5 * sr));     // the gains glide over half that
+    SMART_F.forEach((fc, i) => f.smartDet[i].set("bp", fc, SMART_Q[i], 0, sr));
+    this.smK = coef(Math.max(0.5, sp.speed || 6) * 1000, sr);                          // the ear: an average over `speed` seconds
+    this.smG = Math.exp(-SMART_STEP / (Math.max(0.5, sp.speed || 6) * 0.5 * sr));     // the gains glide over half that
     if (!this.smartActive) { this.sm.g.fill(0); this.sm.tg.fill(0); this.sm.now = 0; this.smartBells(true); }
     f.mudDet.set("bp", p.mud.freq, p.mud.q, 0, sr); f.mud.forEach((b) => b.set("bp", p.mud.freq, p.mud.q, 0, sr));
     f.pres[0].set("peak", p.vocal.freq, 1.2, p.vocal.presence, sr); f.presBp.set("bp", p.vocal.freq, 1.2, 0, sr);
@@ -567,7 +577,7 @@ export class Chain {
     for (let b = 0; b < SMART_F.length; b++) {
       const g = sm.g[b];
       if (!all && Math.abs(g - sm.set[b]) < 0.05) continue;
-      sm.set[b] = g; f.smart[b][0].set("peak", SMART_F[b], 1.0, g, this.sr); f.smart[b][1].set("peak", SMART_F[b], 1.0, g, this.sr);
+      sm.set[b] = g; f.smart[b][0].set("peak", SMART_F[b], SMART_BQ[b], g, this.sr); f.smart[b][1].set("peak", SMART_F[b], SMART_BQ[b], g, this.sr);
     }
   }
 
@@ -576,27 +586,31 @@ export class Chain {
     const sp = this.p.smart, sm = this.sm, ms = sm.ms, ref = sp.ref, st = this.stats;
     let t = 0; for (let b = 0; b < ms.length; b++) t += ms[b];
     const quiet = 10 * Math.log10(t + 1e-20) < sp.lvl - sp.gate; // a quiet part keeps its own colour: hold the gains where they are
-    let now = 0, at = 0;
+    let now = 0, at = 0, cut = 0, cutB = 0, lift = 0, liftB = 0;
+    if (!quiet) { for (let b = 0; b < ms.length; b++) sm.lv[b] = 10 * Math.log10(ms[b] + 1e-20); smartDev(sm.lv, ref, sm.dv); }
     for (let b = 0; b < ms.length; b++) {
       if (!quiet) {
-        const dev = 10 * Math.log10((ms[b] + 1e-20) / (t + 1e-20)) - ref[b], over = Math.max(0, Math.abs(dev) - SMART_DEAD);
-        let g = dev < -SMART_ABSENT ? 0 : -Math.sign(dev) * over * sp.amount;
+        const dev = sm.dv[b], ad = Math.abs(dev), over = ad <= SMART_DEAD ? 0 : ad - (SMART_DEAD * SMART_DEAD) / ad; // past the dead band: nearly all of it (2 dB → 1.9), no jump at the edge
+        let g = dev < -SMART_ABSENT ? 0 : -Math.sign(dev) * over * sp.amount * SMART_W[b];
         g = Math.max(-sp.max, Math.min(sp.max, g));
         if (SMART_F[b] > 1200) g = Math.min(0, g); // the top only gets calmer, never brighter
         sm.tg[b] = g;
       }
       sm.g[b] = this.smG * sm.g[b] + (1 - this.smG) * sm.tg[b];
       if (Math.abs(sm.g[b]) > now) { now = Math.abs(sm.g[b]); at = b; }
+      if (sm.g[b] < cut) { cut = sm.g[b]; cutB = b; } else if (sm.g[b] > lift) { lift = sm.g[b]; liftB = b; }
     }
     this.smartBells();
     sm.now = now; sm.t += SMART_STEP;
-    if (st) { st.smart += now * SMART_STEP; if (now > 1) st.smartBusy += SMART_STEP; if (now > st.smartMax) { st.smartMax = now; st.smartAt = sm.t / this.sr; st.smartF = SMART_F[at]; st.smartG = sm.g[at]; } }
+    if (st) { st.smart += now * SMART_STEP; if (now > 1) st.smartBusy += SMART_STEP; if (now > st.smartMax) { st.smartMax = now; st.smartAt = sm.t / this.sr; st.smartF = SMART_F[at]; st.smartG = sm.g[at]; }
+      if (-cut > st.smartCut) { st.smartCut = -cut; st.smartCutF = SMART_F[cutB]; st.smartCutAt = sm.t / this.sr; }
+      if (lift > st.smartLift) { st.smartLift = lift; st.smartLiftF = SMART_F[liftB]; st.smartLiftAt = sm.t / this.sr; } }
   }
 
   /** Turn on gathering of what each module did (offline renders). Sums are per sample; divide by n. */
   collect() {
     this.dc.forEach((d) => { d.fixed = 0; d.upMax = 1; });
-    this.stats = { n: 0, smart: 0, smartBusy: 0, smartMax: 0, smartAt: 0, smartF: 0, smartG: 0, declip: 0, declipMax: 0, noise: 0, noiseMax: 0, noiseOn: 0, reso: 0, resoMax: 0, boom: 0, mud: 0, fizz: 0, fizz2: 0, fizzMax: 0, tail: 0, punch: 0, stab: 0, lev: 0, levMax: 0, lim: 0, limMax: 0, limBusy: 0,
+    this.stats = { n: 0, smart: 0, smartBusy: 0, smartMax: 0, smartAt: 0, smartF: 0, smartG: 0, smartCut: 0, smartCutF: 0, smartCutAt: 0, smartLift: 0, smartLiftF: 0, smartLiftAt: 0, declip: 0, declipMax: 0, noise: 0, noiseMax: 0, noiseOn: 0, reso: 0, resoMax: 0, boom: 0, mud: 0, fizz: 0, fizz2: 0, fizzMax: 0, tail: 0, punch: 0, stab: 0, lev: 0, levMax: 0, lim: 0, limMax: 0, limBusy: 0,
       pkHist: new Uint32Array(2048) }; // pkHist: peak level going into the limiter, 512 steps per 1.0 (so the worker can see the headroom)
   }
 
@@ -655,7 +669,7 @@ export class Chain {
       if (this.smartActive) {
         const sm = this.sm, ms = sm.ms, m = (l + r) * 0.5, k = this.smK, d = f.smartDet;
         if (!sm.ready) { // start from the song's usual balance, so playing from the middle doesn't start with a lurch
-          const lv = 10 ** (this.p.smart.lvl / 10); for (let b = 0; b < ms.length; b++) ms[b] = lv * 10 ** (this.p.smart.ref[b] / 10); sm.ready = true;
+          for (let b = 0; b < ms.length; b++) ms[b] = 10 ** (this.p.smart.ref[b] / 10); sm.ready = true;
         }
         for (let b = 0; b < ms.length; b++) { const y = d[b].run(m); ms[b] = k * ms[b] + (1 - k) * y * y; }
         if (++sm.c >= SMART_STEP) { sm.c = 0; this.smartStep(); }
