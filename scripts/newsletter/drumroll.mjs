@@ -109,7 +109,12 @@ if (!week.length) {
   const since = new Date(new Date(`${DATE}T09:00:00`).getTime() - 7 * 86400000).toISOString();
   week = await all(() => db.from("songs").select(cols).eq("release_status", "released_radio").gte("created_at", since));
 }
-const coverRows = week.length ? await all(() => db.from("song_covers").select("song_id, cover_key, canvas_key").in("song_id", week.map((s) => s.song_id))) : [];
+// In chunks: a big week (1,000+ songs) makes one .in() list too long for the request URL.
+const coverRows = [];
+for (let i = 0; i < week.length; i += 200) {
+  const ids = week.slice(i, i + 200).map((s) => s.song_id);
+  coverRows.push(...(await all(() => db.from("song_covers").select("song_id, cover_key, canvas_key").in("song_id", ids))));
+}
 const coverBy = new Map(coverRows.map((c) => [c.song_id, c]));
 
 const albumMap = new Map();
