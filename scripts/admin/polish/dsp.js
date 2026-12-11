@@ -528,9 +528,10 @@ export function defaultParams() {
     warmth: { on: true, drive: 0.15, tone: 0, character: "tube" },
     stereo: { on: true, width: 1, stabilize: 0, from: 2500, thresh: 2 },
     level: { on: true, allowance: 2, amount: 1, range: 3, target: -14 },
-    // match: "target" = down to the target loudness if the song is louder (never up) · true = as loud as the original,
-    // without leaning on the limiter · "full" = as loud as the original · false = no level change. makeup: the gain the worker found for it.
-    out: { gain: 0, makeup: 0, match: "target", target: -14, mix: 1, ceiling: -1 },
+    // match: "target" = to the target loudness, up or down, with at most `limit` dB of limiting (a song that would need
+    // more stops short) · true = as loud as the original, without leaning on the limiter · "full" = as loud as the
+    // original · false = no level change. makeup: the gain the worker found for it.
+    out: { gain: 0, makeup: 0, match: "target", target: -14, limit: 3, mix: 1, ceiling: -1 },
     listen: null, // "declip" | "denoise" | "reso" | "low" | "mud" | "vocal" | "fizz" | "fizz2": hear only what that module works on
   };
 }

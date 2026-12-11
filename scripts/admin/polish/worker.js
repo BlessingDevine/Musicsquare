@@ -580,15 +580,18 @@ onmessage = ({ data }) => {
       postMessage({ type: "analysis", an: AN });
     } else if (data.type === "measure") {
       // Render, measure, then set what only a measurement can give:
-      //  · the level: down to the target loudness if the song is louder (never up), or as loud as the original
-      //    (plus your Output gain) — but never by leaning on the limiter;
+      //  · the level: to the target loudness, up or down, leaning on the limiter by at most out.limit dB (a song that
+      //    would need more stops short of the target); or as loud as the original (plus your Output gain) without
+      //    leaning on the limiter at all;
       //  · the top trim: each top band back where the original had it, at equal loudness;
       //  · once per song (data.budget): the restraint, if the low-end cuts would take more than the budget out of it.
       // Repeat until nothing moves; usually two renders.
       const match = data.p.out.match && !data.p.listen, full = data.p.out.match === "full", calm = data.calm ?? 0;
-      // down: how far under the original the result should land. To the target: a louder song comes down to it; a quieter one stays.
-      const down = data.p.out.match === "target" ? Math.max(0, AN.lufs - (data.p.out.target ?? -14)) : 0;
-      let p = data.p, restraint = 1, mk = match ? makeupEst ?? -down : 0, trim = clamp(Number(data.trim) || 0, -4, 0), res, m, passes = 0, capped = false, loss = 0;
+      // down: how far under the original the result should land (negative: over it). To the target: a louder song comes
+      // down to it, a quieter one goes up to it. lean: the limiting allowed on the way (only to the target).
+      const tgt = data.p.out.match === "target";
+      const down = tgt ? AN.lufs - (data.p.out.target ?? -14) : 0, lean = tgt ? clamp(data.p.out.limit ?? 3, 0, 6) : 0;
+      let mkHead0 = 0, p = data.p, restraint = 1, mk = match ? makeupEst ?? -down : 0, trim = clamp(Number(data.trim) || 0, -4, 0), res, m, passes = 0, capped = false, loss = 0;
       // How far one dB of the top trim moves a top slice at equal loudness depends on the song: the shelf's own reach over
       // the slice (~0.95 at the very top, less lower down) less the loudness that dB takes out, which level-matching gives
       // back to every band. On a full mix that comes to about 0.6 (measured on 8 songs: 0.57–0.62); on a soft or dark song
@@ -620,17 +623,22 @@ onmessage = ({ data }) => {
         const st = res.stats, allow = st.n * 1e-4; let top = st.pkHist.length - 1;
         for (let acc = 0; top > 0; top--) { acc += st.pkHist[top]; if (acc > allow) break; }
         const ceilDet = 10 ** ((p.out.ceiling - 0.25) / 20), mkHead = mk + p.out.gain + DB(ceilDet / ((top + 1) / 512));
+        // To the target the limiter may work, but by at most `lean` dB even on the song's loudest peak: so the reach is
+        // counted from that peak, not from the top 0.01 %.
+        let pk = st.pkHist.length - 1; while (pk > 0 && !st.pkHist[pk]) pk--;
+        const mkReach = lean > 0 ? Math.min(mkHead, mk + p.out.gain + DB(ceilDet / ((pk + 1) / 512))) + lean : mkHead;
+        mkHead0 = mkHead;
         loss = mk + (AN.lufs + p.out.gain - m.lufs); // dB of loudness the processing took out
         const mkLoud = loss - down;                  // the gain that lands on the level asked for
         if (pass === 0 && data.budget > 0 && loss > data.budget + 0.15) { // too heavy for a polish: hold the low-end cuts back and go again
           restraint = clamp(data.budget / loss, 0.3, 1);
           p = restrain(structuredClone(data.p), restraint, data.locked ?? {});
-          mk = match ? clamp(Math.min(loss * restraint - down, full ? 99 : mkHead), -30, 9) : 0;
+          mk = match ? clamp(Math.min(loss * restraint - down, full ? 99 : mkReach), -30, 12) : 0;
           if (canTrim) trim = nextTrim(m, restraint);
           continue;
         }
-        const mkNext = match ? clamp(full ? mkLoud : Math.min(mkLoud, mkHead), -30, 9) : 0;
-        capped = match && !full && mkHead < mkLoud - 0.2;
+        const mkNext = match ? clamp(full ? mkLoud : Math.min(mkLoud, mkReach), -30, 12) : 0;
+        capped = match && !full && mkReach < mkLoud - 0.2;
         const next = canTrim ? nextTrim(m) : trim; // calm: Clean up above 50 % asks for the top that far under the original
         const moved = Math.abs(next - trim);
         if (pass === 3 || (Math.abs(mkNext - mk) <= 0.25 && moved <= 0.2)) { makeupEst = mkNext; break; }
@@ -638,7 +646,7 @@ onmessage = ({ data }) => {
       }
       if (canTrim) reachEst = reach;
       const { pkHist, ...stats } = res.stats; // (the histogram stays here)
-      postMessage({ type: "measured", id: data.id, makeup: mk, next: makeupEst, trim, passes, capped, restraint, loss, aim: AN.lufs - down + p.out.gain, out: { lufs: m.lufs, mid: m.mid, corr: m.corr, change: m.change, tp: truePeak(res.oL, res.oR), top: topExcess(m) }, stats });
+      postMessage({ type: "measured", id: data.id, makeup: mk, next: makeupEst, trim, passes, capped, restraint, loss, aim: AN.lufs - down + p.out.gain, lean, head: mkHead0, out: { lufs: m.lufs, mid: m.mid, corr: m.corr, change: m.change, tp: truePeak(res.oL, res.oR), top: topExcess(m) }, stats });
     } else if (data.type === "export") {
       const p = structuredClone(data.p); p.listen = null;
       const { oL, oR } = render(p, { makeup: p.out.match ? makeupEst ?? 0 : 0, collect: false, progress: (f) => postMessage({ type: "progress", id: data.id, f }) });

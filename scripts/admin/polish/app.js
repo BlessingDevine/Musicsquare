@@ -219,7 +219,7 @@ const MODS = [
   { id: "punch", name: "Punch", c: "--c-punch", knobs: [kn("punch.attack", "Attack", -6, 6, "db"), kn("punch.sustain", "Sustain", -6, 6, "db")],
     opts: [{ path: "punch.band", items: [["full", "Full"], ["low", "Low"], ["snare", "Snare"], ["high", "High"]] }] },
   { id: "warmth", name: "Warmth", c: "--c-warmth", knobs: [kn("warmth.drive", "Drive", 0, 1, "pct"), kn("warmth.tone", "Tone", -3, 3, "db")], effective: true },
-  { id: "out", name: "Output", c: "--c-out", noToggle: true, knobs: [kn("out.target", "Target", -20, -8, "lufs", { dimIf: (p) => p.out.match !== "target" }), kn("out.gain", "Output", -12, 12, "db"), kn("out.mix", "Dry/Wet", 0, 1, "pct"), kn("out.ceiling", "Ceiling", -3, 0, "tp")],
+  { id: "out", name: "Output", c: "--c-out", noToggle: true, knobs: [kn("out.target", "Target", -20, -8, "lufs", { dimIf: (p) => p.out.match !== "target" }), kn("out.limit", "Max limiting", 0, 6, "dbu", { dimIf: (p) => p.out.match !== "target" }), kn("out.gain", "Output", -12, 12, "db"), kn("out.mix", "Dry/Wet", 0, 1, "pct"), kn("out.ceiling", "Ceiling", -3, 0, "tp")],
     opts: [{ path: "out.match", items: [["target", "To target"], [true, "Match original"], ["full", "Match fully"], [false, "No match"]] }] },
 ];
 
@@ -356,7 +356,7 @@ function summaries(p) {
   const on = (m) => p[m].on;
   const eff = p.warmth.drive * (CHAR_SCALE[p.warmth.character] ?? 0);
   const clip = S.an.clip, st = S.meas?.stats, tops = st ? st.declip / (S.an.dur / 60) : 0; // flat tops rebuilt a minute
-  const tgt = p.out.match === "target", loud = S.an.lufs > p.out.target + 0.05;
+  const tgt = p.out.match === "target", loud = S.an.lufs > p.out.target + 0.05, soft = S.an.lufs < p.out.target - 0.05;
   const nz = S.an.noise ?? { found: false }, busy = noiseShare(), tones = p.reso.nodes, deepest = resoDeepest(p);
   return {
     denoise: { sum: !on("denoise") ? "Off" : !nz.found ? "No silence to learn the hiss from" : p.denoise.amount < 0.05 ? (nz.low ? "Hiss too low to hear" : "Hiss left alone") : `Hiss −${p.denoise.amount.toFixed(1)} dB from ${hz(p.denoise.from)} up`,
@@ -377,7 +377,7 @@ function summaries(p) {
     warmth: { sum: !on("warmth") ? "Off" : eff > 0 ? `${p.warmth.character[0].toUpperCase() + p.warmth.character.slice(1)} · ${Math.round(eff * 100)} % effective` : "Clean: no saturation", sub: "Saturation", act: on("warmth") ? clamp(eff * 3, 0, 1) : 0 },
     stereo: { sum: !on("stereo") ? "Off" : `Width ${Math.round(p.stereo.width * 100)} %${p.stereo.stabilize > 0.1 ? ` · steadied ${p.stereo.stabilize.toFixed(1)} dB` : ""}`, sub: "Steadier stereo", act: on("stereo") ? clamp(Math.abs(p.stereo.width - 1) * 3 + stat("stab"), 0, 1) : 0 },
     level: { sum: !on("level") || p.level.amount === 0 ? "Off" : `Turns down parts ${p.level.allowance.toFixed(1)} LU over the usual level`, sub: S.meas ? `At most ${cutDb(S.meas.stats.levMax)} · steady level` : "Steady level", act: on("level") ? clamp(stat("lev"), 0, 1) : 0 },
-    out: { sum: `${!p.out.match ? "Level left alone" : tgt && !loud ? `Already under ${num(p.out.target)} LUFS: level kept` : S.meas?.capped ? "Kept under the ceiling, a little quieter" : tgt ? `Turned down to ${num(p.out.target)} LUFS` : p.out.match === "full" ? "Level matched fully" : "Level matched"} · ceiling ${num(p.out.ceiling)} dBTP`, sub: S.meas ? `Limiter at most ${cutDb(S.meas.stats.limMax)}` : "", act: clamp(stat("lim") * 2, 0, 1) },
+    out: { sum: `${!p.out.match ? "Level left alone" : tgt && S.meas?.capped ? `Stopped at ${num(polishedLufs())} LUFS: ${num(p.out.limit)} dB limiting max` : tgt && soft ? `Turned up to ${num(p.out.target)} LUFS` : tgt && loud ? `Turned down to ${num(p.out.target)} LUFS` : tgt ? `Already at ${num(p.out.target)} LUFS` : S.meas?.capped ? "Kept under the ceiling, a little quieter" : p.out.match === "full" ? "Level matched fully" : "Level matched"} · ceiling ${num(p.out.ceiling)} dBTP`, sub: S.meas ? `Limiter at most ${cutDb(S.meas.stats.limMax)}` : "", act: clamp(stat("lim") * 2, 0, 1) },
   };
 }
 
@@ -446,10 +446,13 @@ function notes(p, an) {
   if (p.stereo.on && p.stereo.stabilize > 0.1) add("--c-stereo", `Stereo jumps around up top. Steadied up to ${p.stereo.stabilize.toFixed(1)} dB.`);
   const quieter = S.meas ? (S.meas.aim ?? an.lufs + p.out.gain) - polishedLufs() : 0;
   if (p.out.match === "target" && S.meas && !S.listen) {
-    if (an.lufs > p.out.target + 0.05) add("--c-out", `Loudness: it comes in at ${num(an.lufs)} LUFS and goes out at ${num(polishedLufs())} LUFS: turned down to the ${num(p.out.target)} LUFS target (it is never turned up).`);
-    else add("--c-out", `Loudness: it comes in at ${num(an.lufs)} LUFS, already at or under the ${num(p.out.target)} LUFS target, so the level is kept.`);
+    const lim = cutDb(S.meas.stats.limMax);
+    if (S.meas.capped) add("--c-out", `Loudness: it comes in at ${num(an.lufs)} LUFS. Reaching ${num(p.out.target)} LUFS would take more than ${num(p.out.limit)} dB of limiting, so it stops at ${num(polishedLufs())} LUFS instead of being squashed (limiter at most ${lim}). Pro → Output → Max limiting lets it go further.`);
+    else if (an.lufs > p.out.target + 0.05) add("--c-out", `Loudness: it comes in at ${num(an.lufs)} LUFS and goes out at ${num(polishedLufs())} LUFS: turned down to the ${num(p.out.target)} LUFS target.`);
+    else if (an.lufs < p.out.target - 0.05) add("--c-out", `Loudness: it comes in at ${num(an.lufs)} LUFS and goes out at ${num(polishedLufs())} LUFS: turned up to the ${num(p.out.target)} LUFS target. The limiter holds the peaks under ${num(p.out.ceiling)} dBTP (at most ${lim}).`);
+    else add("--c-out", `Loudness: it comes in at ${num(an.lufs)} LUFS, already at the ${num(p.out.target)} LUFS target, so the level is kept.`);
   }
-  if (S.meas?.capped && quieter > 0.3) add("--c-out", `This master is already at full level (peaks at ${an.tp > 0 ? "+" : ""}${num(an.tp)} dBTP), so the polished song comes out ${quieter.toFixed(1)} dB quieter instead of being squeezed through the limiter. Fair compare still plays both equally loud, and mastering sets the final loudness.`);
+  if (S.meas?.capped && quieter > 0.3 && p.out.match !== "target") add("--c-out", `This master is already at full level (peaks at ${an.tp > 0 ? "+" : ""}${num(an.tp)} dBTP), so the polished song comes out ${quieter.toFixed(1)} dB quieter instead of being squeezed through the limiter. Fair compare still plays both equally loud, and mastering sets the final loudness.`);
   else if (an.tp > -1 && p.out.match !== "target") add("--c-out", `Original peaks at ${an.tp > 0 ? "+" : ""}${num(an.tp)} dBTP. The ceiling holds the result at ${num(p.out.ceiling)} dBTP.`);
   return out.join("");
 }
