@@ -153,9 +153,37 @@ for (const a of albumMap.values()) {
 // Biggest first, but volumes of one series (same artist) stay together in title order: Vol I, Vol II, Vol III.
 const albumSize = new Map();
 for (const a of albumMap.values()) if (a.isNew) albumSize.set(a.name, (albumSize.get(a.name) ?? 0) + a.songs.length);
-const albums = [...albumMap.values()]
+const albumsAll = [...albumMap.values()]
   .filter((a) => a.isNew)
   .sort((x, y) => albumSize.get(y.name) - albumSize.get(x.name) || x.name.localeCompare(y.name) || x.title.localeCompare(y.title));
+// One card per series (Robert, Dec 2026: a 46-album week was too long to scroll). Volumes of a series become one
+// card ("Cuba FRSH Vol I–III"); a collection with 3+ new unnumbered albums the same week (Jazz Square's six) becomes
+// one card too. The card links to its first album. history.json still records every album (albumsAll).
+const VOL = /\s+(?:Vol\.?|Volume)\s+([IVX]+|\d+)$/i;
+const groupCard = (list, title) => {
+  const first = list[0];
+  return {
+    ...first, title, songs: list.flatMap((a) => a.songs), vols: list,
+    cover: list.find((a) => a.cover)?.cover, canvas: list.find((a) => a.canvas)?.canvas,
+  };
+};
+const albums = [];
+{
+  const bySeries = new Map();
+  for (const a of albumsAll) {
+    const key = VOL.test(a.title) ? `${a.name}::${a.title.replace(VOL, "")}` : `${a.name}::`;
+    if (!bySeries.has(key)) bySeries.set(key, []);
+    bySeries.get(key).push(a);
+  }
+  for (const [key, list] of bySeries) {
+    const series = key.split("::")[1];
+    if (series && list.length > 1) {
+      const vols = list.map((a) => a.title.match(VOL)[1]);
+      albums.push(groupCard(list, `${series} Vol ${vols[0]}–${vols.at(-1)}`));
+    } else if (!series && list.length >= 3) albums.push(groupCard(list, list[0].name));
+    else albums.push(...list);
+  }
+}
 // No new album this week: a news issue (see the top of this file).
 const NEWS = !albums.length;
 
@@ -194,7 +222,7 @@ let heroUrl = heroPhoto ? photoUrl(lead.artist.slug, heroPhoto, 1200) : lead ? `
 
 // ---------------------------------------------------------------- notes (the editable words)
 const words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
-const count = `${words[albums.length] ?? albums.length} new album${albums.length === 1 ? "" : "s"}.`;
+const count = `${words[albumsAll.length] ?? albumsAll.length} new album${albumsAll.length === 1 ? "" : "s"}.`;
 const names = [...new Set(albums.map((a) => a.name))];
 const nameList = names.length > 2 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names.join(" and ");
 const NOTES = join(OUT, "notes.md");
@@ -400,10 +428,10 @@ let n = 0;
 const releaseCells = albums.map(
   (a) => `<td class="col" valign="top" width="${albums.length > 1 ? 50 : 100}%" style="padding:0 ${albums.length > 1 ? 10 : 0}px 24px;">
       <a href="${SITE}/releases/${a.slug}"><img src="${CDN}/${a.cover?.replace(/\.jpg$/, "-600.jpg") ?? ""}" width="${albums.length > 1 ? 254 : 528}" alt="${esc(a.title)} cover" style="display:block;width:100%;height:auto;border:0;"></a>
-      <div style="${F.mono}color:${C.mute};padding-top:14px;">${esc(a.name)}${a.imprint && a.artist ? ` &middot; ${esc(a.imprint.imprint_name)}` : ""}</div>
+      <div style="${F.mono}color:${C.mute};padding-top:14px;">${a.vols && a.title === a.name ? `${a.vols.length} albums` : esc(a.name)}${a.imprint && a.artist ? ` &middot; ${esc(a.imprint.imprint_name)}` : ""}</div>
       <div style="${F.display}font-size:28px;line-height:1;color:${C.ink};padding-top:6px;">${esc(a.title)}</div>
       <div style="${F.body}font-size:14px;line-height:1.55;color:${C.text};padding:10px 0 12px;">${esc(a.line)}</div>
-      ${link(`${SITE}/releases/${a.slug}`, "Play the album")}
+      ${link(`${SITE}/releases/${a.slug}`, a.vols ? "Start listening" : "Play the album")}
     </td>`,
 );
 const releaseRows = [];
@@ -541,7 +569,7 @@ writeFileSync(
   JSON.stringify({ from: FROM, subject: notes.subject ?? `New Music Friday: ${nameList}`, preview: notes.preview ?? "", scheduled_at: `${DATE}T09:00:00 America/Los_Angeles`, html: FILE, ...(prior.broadcast ? { broadcast: prior.broadcast } : {}) }, null, 2) + "\n",
 );
 if (prior.broadcast) console.log(`  Already scheduled (broadcast ${prior.broadcast}): run send.mjs --update to put these changes into it.`);
-history[DATE] = { spotlight: spot?.artist.slug ?? null, releases: albums.map((a) => `${a.name} – ${a.title}`) };
+history[DATE] = { spotlight: spot?.artist.slug ?? null, releases: albumsAll.map((a) => `${a.name} – ${a.title}`) };
 writeFileSync(HISTORY, JSON.stringify(history, null, 2) + "\n");
 
 // Preview picture (the {{{…}}} unsubscribe placeholder is only filled in by Resend).
@@ -552,7 +580,7 @@ if (existsSync(CHROME)) {
 
 const issue = readdirSync(OUT_ROOT).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d) && d <= DATE).length;
 console.log(`Drumroll No. ${issue} · ${longDate}${NEWS ? " (NEWS ISSUE: no new album this week)" : waiting ? "" : " (nothing waiting for Friday, so this uses the past week's albums)"}`);
-console.log(`  Releases:   ${albums.map((a) => `${a.name} – ${a.title} (${a.songs.length})`).join("; ")}`);
+console.log(`  Releases:   ${albums.map((a) => `${a.name} – ${a.title} (${a.songs.length})`).join("; ")}  [${albumsAll.length} albums on ${albums.length} cards]`);
 console.log(`  Spotlight:  ${spot?.artist.artist_name ?? "none (no artist page available)"}`);
 console.log(`  Canvas:     ${canvasGif ? canvasGif.album.title : "none"}`);
 console.log(`  On air:     ${station?.station_name ?? "none"}`);
