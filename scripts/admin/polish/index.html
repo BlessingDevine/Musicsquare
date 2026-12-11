@@ -21,7 +21,7 @@
   --blur:blur(26px) saturate(1.6);
   --raise:0 1px 0 rgb(255 255 255 / .8) inset, 0 0 0 1px var(--edge) inset, 0 18px 40px -18px rgb(17 18 20 / .22);
   --raise-sm:0 1px 0 rgb(255 255 255 / .8) inset, 0 0 0 1px var(--edge) inset, 0 6px 14px -8px rgb(17 18 20 / .2);
-  --c-low:#17936a; --c-tone:#12937a; --c-mud:#6a4ae0; --c-vocal:#cf3d7b; --c-fizz:#d8402f; --c-air:#2a7fd6;
+  --c-low:#17936a; --c-tone:#12937a; --c-smart:#0d86a6; --c-mud:#6a4ae0; --c-vocal:#cf3d7b; --c-fizz:#d8402f; --c-air:#2a7fd6;
   --c-punch:#d4700f; --c-warmth:#b37f0c; --c-stereo:#0f8fa3; --c-level:#4a5ad8; --c-out:#2a2c30; --c-clip:#a23bb8;
   --c-noise:#5b6b7d; --c-reso:#7d5f45;
   --grid:rgb(17 18 20 / .07); --trace-orig:#8b9098; --wave-off:rgb(17 18 20 / .16); --track:rgb(17 18 20 / .12);
@@ -38,7 +38,7 @@
   --red:#ff6369;
   --raise:0 1px 0 rgb(255 255 255 / .06) inset, 0 0 0 1px var(--edge) inset, 0 18px 40px -18px rgb(0 0 0 / .7);
   --raise-sm:0 1px 0 rgb(255 255 255 / .05) inset, 0 0 0 1px var(--edge) inset, 0 6px 14px -8px rgb(0 0 0 / .6);
-  --c-low:#3fcf9a; --c-tone:#6fe3c1; --c-mud:#9b7bff; --c-vocal:#ff79b0; --c-fizz:#ff5d4d; --c-air:#6cb8ff;
+  --c-low:#3fcf9a; --c-tone:#6fe3c1; --c-smart:#5ccfee; --c-mud:#9b7bff; --c-vocal:#ff79b0; --c-fizz:#ff5d4d; --c-air:#6cb8ff;
   --c-punch:#ff9a3d; --c-warmth:#f2b33d; --c-stereo:#3fd0e0; --c-level:#7b8cff; --c-out:#e6e8eb; --c-clip:#d98df0;
   --c-noise:#a9b9cb; --c-reso:#d6b48f;
   --grid:rgb(255 255 255 / .06); --trace-orig:#8a9099; --wave-off:rgb(255 255 255 / .16); --track:rgb(255 255 255 / .12);
@@ -124,6 +124,14 @@ svg.i{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-widt
 .stmenu{position:fixed;inset:auto;margin:0;width:min(1080px,94vw);max-height:72vh;overflow:auto;padding:10px;color:var(--ink);border:0;border-radius:22px;
   background:var(--card);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);box-shadow:var(--raise),0 40px 80px -30px rgb(0 0 0 / .45)}
 .stmenu::backdrop{background:rgb(17 18 20 / .18)}
+.prmenu{width:min(380px,94vw)}
+.prrow{display:flex;align-items:center;gap:4px}
+.prrow .stopt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14.5px}
+.prdel{flex:none;width:32px;height:32px;border:0;background:none;border-radius:10px;color:var(--mute);font-size:18px;line-height:1}
+.prdel:hover{background:var(--well);color:var(--ink)}
+.prnone{padding:11px 13px;color:var(--mute);font-size:13.5px}
+.prsave{display:flex;gap:8px;margin-top:8px;padding-top:10px;border-top:1px solid var(--line)}
+.prsave input{flex:1;min-width:0;height:36px;border:0;border-radius:12px;background:var(--well);padding:0 12px}
 .stgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
 .stopt{display:block;text-align:left;border:0;background:none;border-radius:14px;padding:11px 13px;color:var(--ink)}
 .stopt:hover{background:var(--well)}
@@ -295,6 +303,7 @@ kbd{font-family:var(--mono);font-size:11px;color:var(--mute);background:var(--gl
     </div>
     <button class="btn" id="open" type="button"><svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 21h14"/></svg>New song</button>
     <button class="btn" id="reset" type="button" disabled><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Reset to auto</button>
+    <button class="btn" id="presets" type="button" popovertarget="pr-menu" aria-expanded="false" disabled><svg viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>Presets</button>
     <div class="seg caps lime" role="group" aria-label="View" id="mode"><button type="button" data-mode="simple">Simple</button><button type="button" data-mode="pro">Pro</button></div>
     <button class="btn" id="help" type="button" aria-label="How it works" title="How it works">?</button>
       </header>
@@ -338,7 +347,6 @@ kbd{font-family:var(--mono);font-size:11px;color:var(--mute);background:var(--gl
     </div>
   </section>
 
-  <details class="panel notes" id="notes-box"><summary><span class="cap">What I changed</span><span class="count" id="notes-count"></span><span class="flag" id="notes-flag" hidden>Vocal check was a close call</span></summary><ul id="notes"><li style="--c:var(--mute)">Open a song. Polish listens to the whole track, sets itself, and tells you what it changed.</li></ul></details>
 
   <section class="mods simple" id="mods" aria-label="Modules"></section>
 </div>
@@ -363,6 +371,10 @@ kbd{font-family:var(--mono);font-size:11px;color:var(--mute);background:var(--gl
   </div>
 </div>
 <div popover id="st-menu" class="stmenu" role="dialog" aria-label="Song type"><div class="stgrid" id="st-grid"></div></div>
+<div popover id="pr-menu" class="stmenu prmenu" role="dialog" aria-label="Presets">
+  <div id="pr-list"></div>
+  <form id="pr-form" class="prsave"><input id="pr-name" placeholder="Name these settings" maxlength="40" autocomplete="off" required><button class="btn go" type="submit">Save</button></form>
+</div>
 <input type="file" id="file" accept="audio/*,.wav,.mp3,.flac,.m4a,.aif,.aiff" hidden>
 <div class="toast" id="toast" role="status" hidden></div>
 
@@ -373,7 +385,7 @@ kbd{font-family:var(--mono);font-size:11px;color:var(--mute);background:var(--gl
   <div class="seg" role="group" aria-label="Format" id="fmt" style="margin:6px 0 14px"><button type="button" data-fmt="wav24">WAV 24-bit</button><button type="button" data-fmt="wav16">WAV 16-bit</button><button type="button" data-fmt="mp3">MP3 320</button></div>
   <div class="progress" id="exp-prog" hidden style="width:100%;margin:0 0 12px"><i></i></div>
   <p class="num" id="exp-msg" style="min-height:20px"></p>
-  <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" id="exp-cancel" type="button">Close</button><button class="btn go" id="exp-go" type="button">Export and save</button></div>
+  <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" id="exp-cancel" type="button">Close</button><button class="btn go" id="exp-go" type="button">Save</button></div>
 </dialog>
 
 <dialog id="help-dlg">

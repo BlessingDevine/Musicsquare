@@ -98,6 +98,8 @@ function autoBase(an, source, typeId) {
     return fc > 1200 ? Math.min(0, g) : g;
   });
   p.tone.amount = T.tone ?? 1;
+  // smart EQ: the song's usual balance, so each section can be steered back to it
+  if (an.smart) { p.smart.ref = an.smart.ref; p.smart.lvl = an.smart.lvl; }
   // mud
   p.mud.freq = an.mud.freq; p.mud.q = 1;
   p.mud.depth = an.mud.excess > 1 ? clamp((an.mud.excess - 0.5) * 0.5, 0, 3) * (T.mud ?? 1) : 0;
@@ -157,6 +159,7 @@ function resolve(withTrim = true) {
   p.mud.depth *= ck; p.fizz.max *= ck; p.fizz.max2 *= ck;
   p.denoise.amount = Math.min(12, p.denoise.amount * ck); p.reso.depth *= ck; // hiss and ringing are cleaning too
   p.tone.amount = clamp(p.tone.amount * k, 0, 1.5);
+  p.smart.amount = clamp(p.smart.amount * k, 0, 1);
   p.vocal.tail *= cl;
   // Clarity and Punch add nothing at 50 %. Above: presence (if there's a voice) + air, or attack on the hits.
   // Below: the voice sits back and the top darkens, or the hits soften.
@@ -184,7 +187,7 @@ const kn = (path, label, min, max, fmt, o = {}) => ({ path, label, min, max, fmt
 const F = {
   hz, db: (v) => sdb(v), dbu: (v) => `${v.toFixed(1)} dB`, pct: (v) => `${Math.round(v * 100)} %`, ms: (v) => `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`,
   q: (v) => v.toFixed(2), lu: (v) => `${v.toFixed(1)} LU`, x: (v) => v.toFixed(2), tp: (v) => `${v.toFixed(1)} dBTP`,
-  reach: (v) => `${v.toFixed(2)} dB`, lufs: (v) => `${num(v)} LUFS`,
+  reach: (v) => `${v.toFixed(2)} dB`, lufs: (v) => `${num(v)} LUFS`, sec: (v) => `${v.toFixed(1)} s`,
 };
 const MODS = [
   { id: "declip", name: "De-clip", c: "--c-clip", listen: "declip", knobs: [kn("declip.depth", "Reach", 0, 3, "reach"), kn("declip.amount", "Amount", 0, 1, "pct")] },
@@ -197,6 +200,8 @@ const MODS = [
       kn("low.boomCut", "Boom cut", 0, 8, "dbu"), kn("low.boomFreq", "Boom freq", 40, 140, "hz", { log: true }), kn("low.boomThresh", "Boom thresh", -50, 0, "dbu")],
     opts: [{ path: "low.slope", items: [[12, "12 dB/oct"], [24, "24 dB/oct"]] }] },
   { id: "tone", name: "Tone match", c: "--c-tone", knobs: [kn("tone.amount", "Amount", 0, 1.5, "pct")], mini: true },
+  { id: "smart", name: "Smart EQ", c: "--c-smart", knobs: [
+      kn("smart.amount", "Amount", 0, 1, "pct"), kn("smart.max", "Max", 0.5, 6, "dbu"), kn("smart.speed", "Speed", 1, 8, "sec"), kn("smart.gate", "Quiet hold", 3, 20, "dbu")] },
   { id: "mud", name: "Mud cut", c: "--c-mud", listen: "mud", knobs: [
       kn("mud.freq", "Freq", 150, 800, "hz", { log: true }), kn("mud.depth", "Depth", 0, 8, "dbu"), kn("mud.q", "Q", 0.5, 3, "q"), kn("mud.thresh", "Threshold", -50, 0, "dbu", { dimIf: (p) => !p.mud.dynamic })],
     opts: [{ path: "mud.dynamic", items: [[true, "Dynamic"], [false, "Fixed"]] }] },
@@ -281,7 +286,7 @@ function buildMods() {
       ${m.noToggle ? "" : `<button type="button" class="tog" role="switch" data-on="${m.id}" aria-checked="true" aria-label="${esc(m.name)} on"></button>`}</h3>`;
     if (!pro) return `<article class="panel mod" data-mod="${m.id}" style="--c:var(${m.c})">${head}<div class="body"><div class="sum"></div><div class="sub2"></div>${m.id === "out" ? LUFS_HTML : `<div class="bar"><i></i></div>`}</div></article>`;
     const opts = (m.opts ?? []).map((o) => `<div class="seg" role="group" data-opt="${o.path}">${o.items.map(([v, t]) => `<button type="button" data-v='${JSON.stringify(v)}'>${esc(t)}</button>`).join("")}</div>`).join("");
-    const vm = ["declip", "denoise", "reso", "low", "mud", "vocal", "fizz", "punch", "stereo", "level", "out"].includes(m.id) ? `<div class="vmeter" aria-hidden="true"><i></i></div>` : "";
+    const vm = ["declip", "denoise", "reso", "low", "smart", "mud", "vocal", "fizz", "punch", "stereo", "level", "out"].includes(m.id) ? `<div class="vmeter" aria-hidden="true"><i></i></div>` : "";
     return `<article class="panel mod" data-mod="${m.id}" style="--c:var(${m.c})">${head}${vm}<div class="body">
       ${m.id === "out" ? LUFS_HTML : ""}
       ${m.mini ? `<canvas class="mini" id="tone-mini" aria-hidden="true"></canvas>` : ""}
@@ -324,6 +329,16 @@ function toneText(p) {
   return g.length ? g.map(([f, v]) => `${sdb(v)} at ${hz(f)}`).join(" · ") : "Already balanced";
 }
 
+/** Smart EQ's card: before measuring, where the song drifts most; after, the most it did and when. */
+function smartSum(p, st) {
+  const sub = st && st.n ? `At work ${share((st.smartBusy ?? 0) / st.n)} of the song` : "Keeps every section balanced";
+  if (!p.smart.on || p.smart.amount <= 0) return { sum: "Off", sub: "Keeps every section balanced", act: 0 };
+  if (!p.smart.ref) return { sum: "Measures when a song opens", sub, act: 0 };
+  if (st && st.smartMax > 0.3) return { sum: `Most ${sdb(st.smartG)} at ${hz(st.smartF)} around ${fmtTime(st.smartAt)}`, sub, act: clamp(stat("smart") / 1.2, 0, 1) };
+  const d = S.an.smart?.drift;
+  return { sum: d && Math.abs(d.dev) > 1.5 ? `Tone drifts ${sdb(d.dev)} at ${hz(d.f)} around ${fmtTime(d.t)}` : "Tone steady through the song", sub, act: 0 };
+}
+
 function summaries(p) {
   const on = (m) => p[m].on;
   const eff = p.warmth.drive * (CHAR_SCALE[p.warmth.character] ?? 0);
@@ -339,6 +354,7 @@ function summaries(p) {
     declip: { sum: !on("declip") || p.declip.amount === 0 ? "Off" : !clip.found && p.declip.depth < 0.01 ? "No clipped peaks found" : !st ? "Rebuilds clipped peaks" : st.declip ? `${Math.round(tops)} flat tops a minute rebuilt, up to +${st.declipMax.toFixed(1)} dB` : "No flat tops at this reach",
       sub: "Clipped peaks rebuilt", act: on("declip") ? clamp(tops / 200, 0, 1) : 0 },
     low: { sum: on("low") ? `Mono ${Math.round(p.low.mono * 100)} % below ${p.low.monoBelow} Hz${p.low.boomCut > 0.1 ? ` · boom −${p.low.boomCut.toFixed(1)} dB` : ""}` : "Off", sub: "Tighter, mono low end", act: on("low") ? clamp(p.low.mono * 0.4 + stat("boom") / 2, 0, 1) : 0 },
+    smart: smartSum(p, st),
     tone: { sum: on("tone") ? toneText(p) : "Off", sub: "Balanced tone overall", act: on("tone") ? clamp((p.tone.gains.reduce((a, g) => a + Math.abs(g), 0) * p.tone.amount) / 6, 0, 1) : 0 },
     mud: { sum: !on("mud") ? "Off" : p.mud.depth > 0.1 ? `Up to −${p.mud.depth.toFixed(1)} dB at ${hz(p.mud.freq)}` : "No mud problem found", sub: "Less boxy low mids", act: on("mud") ? clamp(stat("mud") / 1.5, 0, 1) : 0 },
     vocal: { sum: !on("vocal") ? (S.vocals === false ? "Off: no vocals in this song" : S.source !== "full" && S.source !== "vocals" ? "Off: no vocals in this source" : "Off") : [Math.abs(p.vocal.presence) > 0.05 ? `Presence ${sdb(p.vocal.presence)} at ${hz(p.vocal.freq)}` : "", p.vocal.tail > 0.1 ? `Reverb tails −${p.vocal.tail.toFixed(1)} dB between phrases` : ""].filter(Boolean).join(" · ") || "Nothing to change", sub: "Voice forward, drier", act: on("vocal") ? clamp(Math.abs(p.vocal.presence) / 3 + stat("tail") / 2, 0, 1) : 0 },
@@ -454,13 +470,9 @@ function paintAll() {
   });
   const changes = Object.keys(S.over).length + MACROS.filter(([k]) => S.macros[k] !== 50).length;
   $("reset").disabled = !an || (changes === 0 && !S.listen);
+  $("presets").disabled = !an;
   if (!an) return;
   $("autoline").innerHTML = `AUTO: <em>${esc(TYPES[S.songType].name)}</em> · ${esc(SOURCES.find(([v]) => v === S.source)[1])} · ${changes ? `${changes} change${changes > 1 ? "s" : ""}` : "as found"}${S.listen ? " · <em>listening to one module</em>" : ""}`;
-  $("notes").innerHTML = notes(p, an);
-  // the panel is folded until asked for: its header still says how much is inside, and shows the one note that asks for a look
-  const noteCount = $("notes").children.length, countEl = $("notes-count"), flagEl = $("notes-flag");
-  if (countEl) countEl.textContent = `${noteCount} note${noteCount === 1 ? "" : "s"}`;
-  if (flagEl) flagEl.hidden = !S.vocalClose;
   const sums = summaries(p);
   document.querySelectorAll("#mods.simple .mod").forEach((card) => {
     const s = sums[card.dataset.mod];
@@ -486,6 +498,7 @@ function engagedMap(p) {
     denoise: p.denoise.on && p.denoise.amount >= 0.05 && !!p.denoise.floor,
     reso: p.reso.on && p.reso.depth >= 0.01 && p.reso.nodes.length > 0,
     low: p.low.on && (p.low.mono > 0.01 || p.low.boomCut > 0.1 || p.low.hp > 20),
+    smart: p.smart.on && p.smart.amount > 0 && !!p.smart.ref,
     tone: p.tone.on && ((p.tone.amount > 0 && p.tone.gains.some((g) => Math.abs(g) > 0.1)) || (p.tone.top ?? 0) < -0.1),
     mud: p.mud.on && p.mud.depth > 0.1,
     vocal: p.vocal.on && (Math.abs(p.vocal.presence) > 0.1 || p.vocal.tail > 0.1),
@@ -501,7 +514,7 @@ function engagedMap(p) {
 
 /** Full scale (dB) of each module's live meter. */
 function meterMax(id, p) {
-  return { declip: 3, denoise: p.denoise.amount, reso: resoDeepest(p), low: p.low.boomCut, mud: p.mud.depth, vocal: p.vocal.tail, fizz: Math.max(p.fizz.max, p.fizz.band2 ? p.fizz.max2 : 0), punch: Math.max(Math.abs(p.punch.attack), Math.abs(p.punch.sustain)), stereo: p.stereo.stabilize, level: p.level.range, out: 3 }[id] ?? 0;
+  return { declip: 3, denoise: p.denoise.amount, reso: resoDeepest(p), low: p.low.boomCut, smart: p.smart.max, mud: p.mud.depth, vocal: p.vocal.tail, fizz: Math.max(p.fizz.max, p.fizz.band2 ? p.fizz.max2 : 0), punch: Math.max(Math.abs(p.punch.attack), Math.abs(p.punch.sustain)), stereo: p.stereo.stabilize, level: p.level.range, out: 3 }[id] ?? 0;
 }
 
 /** While polished plays: a module lights up while it is cutting, and its meter shows how much. */
@@ -923,7 +936,9 @@ async function checkVocals(file, remeasure = true) {
     S.vocals = r.hasVocals; S.vocalDb = r.vocalDb; S.vocalHow = r.how; S.vocalClose = !!r.close;
     if (!r.hasVocals && (S.source === "full" || S.source === "vocals")) { S.source = "inst"; S.sourceAuto = true; S.auto = autoBase(S.an, S.source, S.songType); S.restraint = 1; S.askBudget = true; }
     if (remeasure) changed(); else S.p = resolve();
-    if (!r.hasVocals) toast("No vocals found: treated as an instrumental (Vocal focus off).");
+    // the What I changed panel is gone (Robert, 2026-12-11): the one note that asks him to act comes up as a toast
+    if (!r.hasVocals) toast(`No vocals found: treated as an instrumental (Vocal focus off).${S.vocalClose ? " It was a close call: if it has a voice, set Source to Full mix." : ""}`);
+    else if (S.vocalClose) toast("Vocals found, but it was a close call: if this is an instrumental, set Source to Instrumental.");
   } catch (e) {
     if (id !== S.vocalCheck) return;
     S.vocalCheck = 0; if (remeasure) paintAll();
@@ -981,6 +996,7 @@ function showSaveTo() {
   const f = S.saveTo || S.from;
   el.textContent = S.saveTo ? shortPath(S.saveTo) : S.from ? `${shortPath(S.from)} (same folder as the song)` : "You'll be asked (couldn't find the original)";
   el.title = f || "";
+  const go = $("exp-go"); if (go) go.textContent = f ? "Save" : "Save…"; // a folder is known: just Save; otherwise the Mac asks where
 }
 async function changeSaveTo() {
   const msg = $("exp-msg");
@@ -1024,7 +1040,7 @@ async function doExport() {
     if (!res.ok) throw new Error(out.error || res.statusText);
     bar.style.width = "100%";
     if (!out.folder) { msg.textContent = "Not saved: no folder chosen."; return; }
-    msg.textContent = `Saved “${out.saved}” in ${out.folder}`;
+    msg.textContent = ""; $("export-dlg").close(); // saved: the window closes; the toast below confirms it
     toast(`Saved “${esc(out.saved)}”`, false, [["Show in Finder", () => fetch("/api/polish/reveal", { method: "POST", headers: { "x-admin-token": TOKEN, "content-type": "application/json" }, body: JSON.stringify({ path: out.path }) })]]);
   } catch (e) {
     msg.textContent = `Couldn't export: ${e.message}`;
@@ -1075,6 +1091,49 @@ function init() {
   $("ab").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b && S.an) setAB(Number(b.dataset.ab)); });
   $("fair").addEventListener("click", () => { S.fair = !S.fair; save("fair", S.fair); postAB(); paintAll(); });
   const resetAll = () => { if (!S.an) return; S.over = {}; S.listen = null; MACROS.forEach(([k]) => (S.macros[k] = 50)); changed(); postAB(); };
+  // presets: your settings (song type, character, Fix, the macros and every knob you moved) saved under a name.
+  // The auto part is measured per song, so a preset carries your choices, not another song's measurements.
+  const prMenu = $("pr-menu"), prBtn = $("presets");
+  const presets = () => ls("presets", {});
+  const listPresets = () => {
+    const all = presets(), names = Object.keys(all).sort((a, b) => a.localeCompare(b));
+    $("pr-list").innerHTML = names.length ? names.map((n) => `<div class="prrow"><button type="button" class="stopt" data-apply="${esc(n)}">${esc(n)}</button><button type="button" class="prdel" data-del="${esc(n)}" aria-label="Delete ${esc(n)}" title="Delete">×</button></div>`).join("")
+      : `<div class="prnone">No presets yet. Set the song up the way you like, then name it below.</div>`;
+  };
+  prMenu.addEventListener("toggle", (e) => {
+    prBtn.setAttribute("aria-expanded", String(e.newState === "open"));
+    if (e.newState !== "open") return;
+    listPresets();
+    const r = prBtn.getBoundingClientRect();
+    prMenu.style.top = `${Math.min(r.bottom + 6, innerHeight - prMenu.offsetHeight - 12)}px`;
+    prMenu.style.left = `${Math.max(12, Math.min(r.left, innerWidth - prMenu.offsetWidth - 12))}px`;
+    $("pr-name").focus();
+  });
+  $("pr-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const name = $("pr-name").value.trim(); if (!name || !S.an) return;
+    const all = presets(), had = name in all;
+    all[name] = { songType: S.songType, character: S.character, fix: S.fix, macros: { ...S.macros }, over: structuredClone(S.over) };
+    save("presets", all); $("pr-name").value = ""; listPresets();
+    toast(`${had ? "Updated" : "Saved"} preset “${esc(name)}”`);
+  });
+  $("pr-list").addEventListener("click", (e) => {
+    const del = e.target.closest("[data-del]");
+    if (del) {
+      const all = presets(), n = del.dataset.del, gone = all[n]; delete all[n]; save("presets", all); listPresets();
+      toast(`Deleted preset “${esc(n)}”`, false, [["Undo", () => { const a = presets(); a[n] = gone; save("presets", a); if (prMenu.matches(":popover-open")) listPresets(); $("toast").hidden = true; }]]);
+      return;
+    }
+    const b = e.target.closest("[data-apply]"); if (!b || !S.an) return;
+    const pr = presets()[b.dataset.apply]; if (!pr) return;
+    if (TYPES[pr.songType]) { S.songType = pr.songType; save("songType", S.songType); }
+    if (pr.character) { S.character = pr.character; save("character", S.character); }
+    if (Number.isFinite(pr.fix)) { S.fix = pr.fix; save("fix", S.fix); }
+    MACROS.forEach(([k]) => (S.macros[k] = pr.macros?.[k] ?? 50));
+    S.over = structuredClone(pr.over ?? {}); S.listen = null;
+    prMenu.hidePopover(); prBtn.focus(); postAB(); reauto();
+    toast(`Applied preset “${esc(b.dataset.apply)}”`);
+  });
   $("reset").addEventListener("click", resetAll); $("reset2").addEventListener("click", resetAll);
   $("play").addEventListener("click", () => (S.playing ? stop() : play()));
   $("open").addEventListener("click", () => { $("drop").hidden = false; });
