@@ -1,7 +1,7 @@
 // Squaredrum Polish: the page. Opens a song, has the worker listen to it, turns what it found into settings
 // (auto), lets you push them (Fix, macros, Pro knobs), plays it live through the worklet with seamless A/B,
 // re-measures the result in the background, and exports through Admin (which asks where to save).
-import { Biquad, biquadDb, CHAR_SCALE, defaultParams, RESO_MAX, restrain, TONE_BANDS, TOP_SHELF, withTopTrim } from "./dsp.js";
+import { Biquad, biquadDb, CHAR_SCALE, defaultParams, RESO_MAX, restrain, TONE_BANDS, TOP_SHELF, TR_OCT, withTopTrim } from "./dsp.js";
 
 const $ = (id) => document.getElementById(id);
 const TOKEN = window.POLISH_TOKEN;
@@ -81,6 +81,7 @@ function autoBase(an, source, typeId) {
   p.denoise.amount = nz.found && !nz.low ? 8 * (T.noise ?? 1) : 0;
   // reso: resolve() picks the tones the worker heard ringing (an.reso), from the From knob up
   p.reso.depth = T.reso ?? 1;
+  p.reso.track = an.track ?? null; // Tracking mode's lines: how far this song's peaks usually stand out
   // low tighten
   p.low.hp = an.sub > -8 ? 32 : 25;
   p.low.monoBelow = T.monoBelow ?? 120;
@@ -194,7 +195,8 @@ const F = {
 const MODS = [
   { id: "declip", name: "De-clip", c: "--c-clip", listen: "declip", knobs: [kn("declip.depth", "Reach", 0, 3, "reach"), kn("declip.amount", "Amount", 0, 1, "pct")] },
   { id: "reso", name: "Reso", c: "--c-reso", listen: "reso", knobs: [
-      kn("reso.depth", "Depth", 0, 2, "pct"), kn("reso.q", "Sharpness", 6, 24, "q"), kn("reso.sens", "Sensitivity", -6, 6, "db"), kn("reso.from", "From", 1000, 6000, "hz", { log: true })] },
+      kn("reso.depth", "Depth", 0, 2, "pct"), kn("reso.q", "Sharpness", 6, 24, "q", { dimIf: (p) => p.reso.mode === "track" }), kn("reso.sens", "Sensitivity", -6, 6, "db"), kn("reso.from", "From", 1000, 6000, "hz", { log: true })],
+    opts: [{ path: "reso.mode", items: [["classic", "Classic"], ["track", "Tracking"]] }] },
   { id: "low", name: "Low tighten", c: "--c-low", listen: "low", knobs: [
       kn("low.hp", "HP sub", 15, 120, "hz", { log: true }), kn("low.monoBelow", "Mono below", 60, 250, "hz", { log: true }), kn("low.mono", "Mono", 0, 1, "pct"),
       kn("low.boomCut", "Boom cut", 0, 8, "dbu"), kn("low.boomFreq", "Boom freq", 40, 140, "hz", { log: true }), kn("low.boomThresh", "Boom thresh", -50, 0, "dbu")],
@@ -326,6 +328,17 @@ function toneText(p) {
   return g.length ? g.map(([f, v]) => `${sdb(v)} at ${hz(f)}`).join(" · ") : "Already balanced";
 }
 
+/** Reso's card in Tracking mode: the deepest cut and the octave it works in most, by the last measurement. */
+function trackSum(p, st) {
+  const sub = st && st.n ? `Tracking · at work ${share((st.resoBusy ?? 0) / st.n)} of the song` : "Tracking: eases any tone that rings, as it rings";
+  if (!p.reso.on || p.reso.depth < 0.01) return { sum: "Off", sub: "Tracking", act: 0 };
+  if (!p.reso.track) return { sum: "Measures when a song opens", sub, act: 0 };
+  if (!st || !st.n) return { sum: `Watching from ${hz(p.reso.from)} up`, sub, act: 0 };
+  if (!(st.resoMax > 0.3)) return { sum: "Nothing rang out", sub, act: 0 };
+  const oct = st.resoOct ?? [], most = oct.indexOf(Math.max(...oct));
+  return { sum: `Up to −${st.resoMax.toFixed(1)} dB${most >= 0 && oct[most] > 0 ? `, mostly around ${hz(TR_OCT[most])}` : ""}`, sub, act: clamp(0.08 + stat("reso") / 1.5, 0, 1) };
+}
+
 /** Smart EQ's card: before measuring, where the song drifts most; after, the most it did and when. */
 function smartSum(p, st) {
   const sub = st && st.n ? `At work ${share((st.smartBusy ?? 0) / st.n)} of the song` : "Keeps every section balanced";
@@ -348,7 +361,7 @@ function summaries(p) {
   return {
     denoise: { sum: !on("denoise") ? "Off" : !nz.found ? "No silence to learn the hiss from" : p.denoise.amount < 0.05 ? (nz.low ? "Hiss too low to hear" : "Hiss left alone") : `Hiss −${p.denoise.amount.toFixed(1)} dB from ${hz(p.denoise.from)} up`,
       sub: S.engaged.denoise && st ? `At work ${share(busy)} of the song` : "Hiss lowered in the gaps", act: S.engaged.denoise ? clamp(0.08 + busy * 4, 0, 1) : 0 },
-    reso: { sum: !on("reso") ? "Off" : !tones.length ? ((S.an.reso?.nodes ?? []).length ? `Nothing ringing from ${hz(p.reso.from)} up` : "No ringing tones found") : p.reso.depth < 0.01 ? "Ringing left alone"
+    reso: p.reso.mode === "track" ? trackSum(p, st) : { sum: !on("reso") ? "Off" : !tones.length ? ((S.an.reso?.nodes ?? []).length ? `Nothing ringing from ${hz(p.reso.from)} up` : "No ringing tones found") : p.reso.depth < 0.01 ? "Ringing left alone"
         : `Up to −${deepest.toFixed(1)} dB at ${tones.slice(0, 2).map((n) => hz(n.f)).join(" and ")}${tones.length > 2 ? ` + ${tones.length - 2} more` : ""}`,
       sub: "Ringing tones eased", act: S.engaged.reso ? clamp(0.08 + stat("reso") / 1.5, 0, 1) : 0 },
     declip: { sum: !on("declip") || p.declip.amount === 0 ? "Off" : !clip.found && p.declip.depth < 0.01 ? "No clipped peaks found" : !st ? "Rebuilds clipped peaks" : st.declip ? `${Math.round(tops)} flat tops a minute rebuilt, up to +${st.declipMax.toFixed(1)} dB` : "No flat tops at this reach",
@@ -496,7 +509,7 @@ function engagedMap(p) {
   return {
     declip: p.declip.on && p.declip.amount > 0 && (S.an.clip.found || p.declip.depth >= 0.01),
     denoise: p.denoise.on && p.denoise.amount >= 0.05 && !!p.denoise.floor,
-    reso: p.reso.on && p.reso.depth >= 0.01 && p.reso.nodes.length > 0,
+    reso: p.reso.on && p.reso.depth >= 0.01 && (p.reso.mode === "track" ? !!p.reso.track : p.reso.nodes.length > 0),
     low: p.low.on && (p.low.mono > 0.01 || p.low.boomCut > 0.1 || p.low.hp > 20),
     smart: p.smart.on && p.smart.amount > 0 && !!p.smart.ref,
     tone: p.tone.on && ((p.tone.amount > 0 && p.tone.gains.some((g) => Math.abs(g) > 0.1)) || (p.tone.top ?? 0) < -0.1),
@@ -514,7 +527,7 @@ function engagedMap(p) {
 
 /** Full scale (dB) of each module's live meter. */
 function meterMax(id, p) {
-  return { declip: 3, denoise: p.denoise.amount, reso: resoDeepest(p), low: p.low.boomCut, smart: p.smart.max, mud: p.mud.depth, vocal: p.vocal.tail, fizz: Math.max(p.fizz.max, p.fizz.band2 ? p.fizz.max2 : 0), punch: Math.max(Math.abs(p.punch.attack), Math.abs(p.punch.sustain)), stereo: p.stereo.stabilize, level: p.level.range, out: 3 }[id] ?? 0;
+  return { declip: 3, denoise: p.denoise.amount, reso: p.reso.mode === "track" ? Math.min(12, 6 * p.reso.depth) : resoDeepest(p), low: p.low.boomCut, smart: p.smart.max, mud: p.mud.depth, vocal: p.vocal.tail, fizz: Math.max(p.fizz.max, p.fizz.band2 ? p.fizz.max2 : 0), punch: Math.max(Math.abs(p.punch.attack), Math.abs(p.punch.sustain)), stereo: p.stereo.stabilize, level: p.level.range, out: 3 }[id] ?? 0;
 }
 
 /** While polished plays: a module lights up while it is cutting, and its meter shows how much. */
@@ -634,7 +647,7 @@ function drawSpectrum() {
   if (p.vocal.on && Math.abs(p.vocal.presence) > 0.1) zone(p.vocal.freq * 2 ** -0.45, p.vocal.freq * 2 ** 0.45, "--c-vocal", Math.abs(p.vocal.presence) / 12);
   if (p.fizz.on) zone(p.fizz.freq * 2 ** -0.3, Math.min(20000, p.fizz.freq * 2 ** 0.3), "--c-fizz", p.fizz.max / 30);
   if (p.fizz.on && p.fizz.band2) zone(p.fizz.freq2 * 2 ** -0.3, p.fizz.freq2 * 2 ** 0.3, "--c-punch", p.fizz.max2 / 30);
-  if (S.engaged.reso) for (const n of p.reso.nodes) zone(n.f * 2 ** -0.04, n.f * 2 ** 0.04, "--c-reso", 0.1 + (n.cut * p.reso.depth) / 30); // a thin line on each tone reso eases
+  if (S.engaged.reso && p.reso.mode !== "track") for (const n of p.reso.nodes) zone(n.f * 2 ** -0.04, n.f * 2 ** 0.04, "--c-reso", 0.1 + (n.cut * p.reso.depth) / 30); // a thin line on each tone reso eases
   const trace = (vals) => { g.beginPath(); vals.forEach((v, i) => (i ? g.lineTo(x(fs[i]), y(v)) : g.moveTo(x(fs[i]), y(v)))); };
   const polVals = live ? liveCurve(S.anP, S.binsP) : S.meas ? S.meas.out.mid.map((v) => v + (S.makeup - S.meas.makeup)) : null;
   // Fair compare: the two curves at equal loudness, as you hear them, so what shows is the change in tone and not in volume

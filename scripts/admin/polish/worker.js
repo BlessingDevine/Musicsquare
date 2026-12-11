@@ -1,6 +1,6 @@
 // Squaredrum Polish: the offline side. Keeps the song here, listens to the whole thing once (analyse), and renders
 // the chain over all of it to measure the result or to export it. Started by app.js as a module worker.
-import { Biquad, biquadDb, Chain, DB, Env, kWeight, makeFFT, NR_F, restrain, RingDet, SMART_ABSENT, SMART_DEAD, SMART_F, SMART_Q, smartDev, TONE_BANDS, TOP_SHELF, withTopTrim } from "./dsp.js";
+import { Biquad, biquadDb, Chain, DB, Env, kWeight, makeFFT, NR_F, restrain, RingDet, SMART_ABSENT, SMART_DEAD, SMART_F, SMART_Q, smartDev, TONE_BANDS, TR_OCT, TR_PCT, TrackEar, TOP_SHELF, withTopTrim } from "./dsp.js";
 
 let L = null, R = null, SR = 48000, AN = null, BANDS = null, makeupEst = null; // makeupEst: the output gain the last measure settled on (null: none yet) // BANDS: the original's band energies over time (see moved())
 let reachEst = null; // how far one dB of top trim moves each top slice on this song, as measuring found it (null: not found yet; see the measure loop)
@@ -341,6 +341,31 @@ function bandEnv(l, r, sr, freq, q, att, rel) {
   return out;
 }
 
+/** Tracking Reso: how far this song's peaks usually stand out, per TR_OCT octave (dB), heard with the page's own ear
+ *  (same windows, same TrackEar). thr = the TR_PCT percentile of the held peaks in each octave: ordinary notes sit under
+ *  it, so only a peak that sticks out, and keeps sticking out, more than the song's peaks usually do gets cut. Every other window is enough. */
+function trackRef(l, r, sr) {
+  const N = sr > 50000 ? 4096 : 2048, H = N >> 2, fft = makeFFT(N), ear = new TrackEar(N, sr), re = new Float64Array(N), im = new Float64Array(N);
+  const win = new Float32Array(N); for (let i = 0; i < N; i++) win[i] = Math.sqrt(0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
+  ear.range(TR_OCT[0] / Math.SQRT2);
+  const pools = TR_OCT.map(() => []), bin = sr / N;
+  let t = 0;
+  for (let o = 0; o + N <= l.length; o += H, t++) {
+    for (let i = 0; i < N; i++) { re[i] = l[o + i] * win[i]; im[i] = r[o + i] * win[i]; }
+    fft(re, im); ear.hear(re, im); // (every window, so the ear's average runs as on the page …)
+    if (t & 1) continue;           // (… but every other one is counted)
+    for (let k = ear.k0; k <= ear.k1; k++) {
+      if (!ear.peak[k]) continue;
+      const v = Math.min(ear.prom[k], ear.hold[k]); // (what the page judges a peak by)
+      if (v < 1) continue;
+      const x = Math.round(Math.log2((k * bin) / TR_OCT[0]));
+      if (x >= 0 && x < TR_OCT.length) pools[x].push(v);
+    }
+  }
+  const thr = pools.map((a) => (a.length > 200 ? pct(a, TR_PCT) : 14));
+  return { thr: thr.map((v) => Math.round(Math.max(6, v) * 10) / 10) };
+}
+
 /** Smart EQ: the song's usual balance. Each octave of the mid, mean square per 0.4 s, eased over ~3 s as the chain's ear
  *  does. lvl = the song's usual level (dB, the octaves summed), ref = each octave's share (dB) over the main body of the
  *  song (within 3 dB of lvl). drift: where a loud part strays furthest from it; late: the last minute against it. */
@@ -470,6 +495,7 @@ function analyse(l, r, sr) {
     noise: hiss(l, r, sr),
     reso: ringing(l, r, sr, spec.fine),
     smart: smartRef(l, r, sr),
+    track: trackRef(l, r, sr),
   };
 }
 
@@ -500,7 +526,7 @@ function render(p, { makeup, collect, progress, front = false }) {
     if (progress && Date.now() - lastPost > 150) { lastPost = Date.now(); progress(o / total); }
   }
   if (have) Object.assign(ch.stats, FRONT.stats); // what the front end counted when it ran
-  else if (key !== null) { const s = ch.stats; FRONT.stats = { declip: s.declip, declipMax: s.declipMax, noise: s.noise, noiseMax: s.noiseMax, noiseOn: s.noiseOn, reso: s.reso, resoMax: s.resoMax }; FRONT.key = key; }
+  else if (key !== null) { const s = ch.stats; FRONT.stats = { declip: s.declip, declipMax: s.declipMax, noise: s.noise, noiseMax: s.noiseMax, noiseOn: s.noiseOn, reso: s.reso, resoMax: s.resoMax, resoBusy: s.resoBusy, resoF: s.resoF, resoOct: [...s.resoOct] }; FRONT.key = key; }
   return { oL, oR, stats: ch.stats };
 }
 function padded(x, o, len) { const t = new Float32Array(len); for (let k = 0; k < len; k++) t[k] = o + k < x.length ? x[o + k] : 0; return t; }

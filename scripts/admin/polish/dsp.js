@@ -234,6 +234,60 @@ export const NR_F = (() => { const f = []; for (let x = 1000; x < 23000; x *= 2 
 const NR_OVER = 10 ** 0.2, NR_OVER2 = NR_OVER * NR_OVER, NR_EASE = 5, NR_HI = 9, NR_EASED = 10 ** (NR_EASE / 10), NR_CLEAR = 10 ** (NR_HI / 10);
 const NR_STEP = 4, NR_GONE = 0.25; // the reading jumps when sound arrives (6 dB up) or has plainly gone (6 dB down); between those it averages
 
+/** Tracking Reso's ear. Works on the spectrum engine's windows (left in the real half, right in the imaginary one), so
+ *  the page and the worker hear exactly alike. Each bin's power, both channels, is averaged over ~60 ms (ringing
+ *  holds; a hit or a short note doesn't build up), then compared with the bins around it from a 24th to a quarter of
+ *  an octave away (dB). prom: how far it stands out; peak: 1 where it is the top of its own little hill. Every played
+ *  or sung note is a peak like this, so the page only cuts peaks that stand out further than this song's peaks
+ *  usually do (TR_OCT thresholds, learned by the worker). */
+export const TR_OCT = [1000, 2000, 4000, 8000, 16000]; // the thresholds are learned per octave around these
+export const TR_TOP = 16000;                            // nothing above this is tracked
+export const TR_HOLD = 0.35;                            // seconds a spot must keep standing out to count as ringing
+export const TR_PCT = 0.99;                             // the line: what this song's held peaks reach 1 % of the time
+export class TrackEar {
+  constructor(N, sr) {
+    const K = (this.K = N >> 1); this.N = N; this.sr = sr;
+    this.ps = new Float64Array(K + 1); this.L = new Float64Array(K + 1); this.P = new Float64Array(K + 2);
+    this.prom = new Float32Array(K + 1); this.peak = new Uint8Array(K + 1);
+    this.hold = new Float32Array(K + 1); // how far this spot has stood out over the last ~third of a second (dB): ringing stays put, notes move on
+    this.w1 = new Uint16Array(K + 1); this.w2 = new Uint16Array(K + 1);
+    for (let k = 0; k <= K; k++) { const a = Math.max(2, Math.round(k * 0.03)); this.w1[k] = a; this.w2[k] = Math.max(a + 4, Math.round(k * 0.17)); }
+    const hop = N / 4 / sr; this.kAvg = Math.exp(-hop / 0.06); this.kUp = Math.exp(-hop / 0.03); this.kHold = Math.exp(-hop / TR_HOLD);
+    this.range(1500, TR_TOP);
+  }
+  /** Track from `from` Hz up to TR_TOP (or near the top of the sample rate). */
+  range(from, to = TR_TOP) {
+    const K = this.K, bin = this.sr / this.N;
+    this.k0 = Math.max(8, Math.round(from / bin)); this.k1 = Math.max(this.k0 + 1, Math.min(K - this.w2[K] - 1, Math.round(Math.min(to, this.sr * 0.45) / bin)));
+    this.a = Math.max(1, this.k0 - this.w2[this.k0]); this.b = Math.min(K, this.k1 + this.w2[this.k1]);
+  }
+  reset() { this.ps.fill(0); this.prom.fill(0); this.peak.fill(0); this.hold.fill(0); }
+  /** One transformed window → prom / peak for k0 … k1. */
+  hear(re, im) {
+    const N = this.N, ps = this.ps, L = this.L, P = this.P, a = this.a, b = this.b, avg = this.kAvg, up = this.kUp;
+    let top = 0;
+    P[a] = 0;
+    for (let k = a; k <= b; k++) {
+      const j = N - k, pw = re[k] * re[k] + im[k] * im[k] + re[j] * re[j] + im[j] * im[j], q = ps[k];
+      const s = (ps[k] = (pw > q ? up : avg) * q + (1 - (pw > q ? up : avg)) * pw);
+      if (s > top) top = s;
+      L[k] = 4.342944819 * Math.log(s + 1e-30); P[k + 1] = P[k] + L[k];
+    }
+    const floor = 4.342944819 * Math.log(top + 1e-30) - 70; // 70 dB under the loudest bin: nothing there to judge
+    const prom = this.prom, peak = this.peak, w1 = this.w1, w2 = this.w2;
+    for (let k = this.k0; k <= this.k1; k++) {
+      const lk = L[k];
+      if (lk < floor) { prom[k] = 0; peak[k] = 0; continue; }
+      const i1 = w1[k], i2 = w2[k], lo0 = Math.max(a, k - i2), lo1 = k - i1, hi0 = k + i1, hi1 = Math.min(b, k + i2);
+      const n = lo1 - lo0 + 1 + (hi1 - hi0 + 1), base = (P[lo1 + 1] - P[lo0] + P[hi1 + 1] - P[hi0]) / n;
+      prom[k] = lk - base;
+      peak[k] = lk >= L[k - 1] && lk >= L[k + 1] ? 1 : 0;
+    }
+    const hold = this.hold, kh = this.kHold;
+    for (let k = this.k0; k <= this.k1; k++) { const v = Math.max(0, prom[k - 1], prom[k], prom[k + 1]); hold[k] = kh * hold[k] + (1 - kh) * v; } // (a peak may wander a bin either way)
+  }
+}
+
 /** De-noise. The song is taken in overlapping windows; each is split into its pitches (FFT), every pitch that sits at
  *  the song's own hiss floor is turned down, and the windows are added back together. The worker learns the floor
  *  from the song's silences (hiss holds perfectly still there; music never does). A pitch carrying music stands well
@@ -272,8 +326,28 @@ class Denoise {
     this.red = 0; // the cut right now, averaged over `from` … 12 kHz (dB)
     this.yl = this.yr = this.dl = this.dr = this.ol = this.or = 0;
     this.pos = 0; this.cnt = 0;
+    // Tracking Reso rides the same windows: its ear, each bin's threshold (dB of prominence), its cut (dB, ≤ 0)
+    this.tr = new TrackEar(N, sr); this.trOn = false; this.dnOn = false;
+    this.trThr = new Float32Array(K + 1); this.trT = new Float32Array(K + 1); this.trG = new Float32Array(K + 1);
+    this.trMax = 6; this.trNow = 0; this.trAt = 0; // trNow: the deepest cut right now (dB, ≥ 0), at bin trAt
+    this.trOpen = Math.exp(-hop / 0.01); this.trClose = Math.exp(-hop / 0.15);
   }
-  reset() { for (const a of [this.aL, this.aR, this.xL, this.xR, this.oL, this.oR, this.oW, this.ps, this.g]) a.fill(0); this.pos = 0; this.cnt = 0; this.red = 0; }
+  reset() { for (const a of [this.aL, this.aR, this.xL, this.xR, this.oL, this.oR, this.oW, this.ps, this.g, this.trG]) a.fill(0); this.tr.reset(); this.pos = 0; this.cnt = 0; this.red = 0; this.trNow = 0; }
+  /** Tracking Reso's settings (reso, mode "track"): track = { thr: dB per TR_OCT }, from, depth, sens. */
+  setTrack(rs) {
+    const on = !!rs && !!rs.on && rs.mode === "track" && rs.depth > 0 && Array.isArray(rs.track?.thr) && rs.track.thr.length === TR_OCT.length;
+    if (on) {
+      const from = Math.min(Math.max(Number(rs.from) || 1500, 500), this.sr * 0.3), sens = Number(rs.sens) || 0, thr = rs.track.thr, last = TR_OCT.length - 1;
+      this.tr.range(from);
+      for (let k = 0; k <= this.K; k++) {
+        const x = Math.min(last, Math.max(0, Math.log2(((k * this.sr) / this.N) / TR_OCT[0]))), i = Math.min(last - 1, Math.floor(x));
+        this.trThr[k] = thr[i] + (thr[i + 1] - thr[i]) * (x - i) - sens; // Sensitivity: acts sooner (+) or later (−)
+      }
+      this.trMax = Math.min(12, 6 * rs.depth); // Depth 100 % = 6 dB at most on any one peak
+      if (!this.trOn) { this.trG.fill(0); this.tr.reset(); }
+    } else { this.trNow = 0; this.trG.fill(0); }
+    this.trOn = on; this.active = this.dnOn || this.trOn;
+  }
   /** dn: the de-noise settings. floor: dB per Hz at NR_F, or null (nothing learned: nothing to do). */
   set(dn) {
     const on = !!dn.on && dn.amount > 0 && Array.isArray(dn.floor) && dn.floor.length === NR_F.length;
@@ -293,7 +367,7 @@ class Denoise {
       this.kM0 = Math.min(K - 1, Math.ceil((from * N) / sr)); this.kM1 = Math.min(K, Math.max(this.kM0 + 1, Math.round((Math.min(12000, sr * 0.42) * N) / sr)));
       if (!this.active) { this.g.fill(0); this.ps.fill(0); }
     } else this.red = 0;
-    this.amount = on ? Math.min(24, dn.amount) : 0; this.thr = Number(dn.thresh) || 0; this.active = on;
+    this.amount = on ? Math.min(24, dn.amount) : 0; this.thr = Number(dn.thresh) || 0; this.dnOn = on; this.active = on || this.trOn;
   }
   /** One sample in: l, r (after de-clip) and xl, xr (the original). Out, N samples later: yl, yr cleaned; dl, dr the
    *  same input left alone (for Listen); ol, or the original. */
@@ -312,11 +386,13 @@ class Denoise {
     for (let i = 0; i < N; i++) { const j = (p0 + i) & m; re[i] = aL[j] * w[i]; im[i] = aR[j] * w[i]; } // left in the real half, right in the imaginary one: one transform does both
     this.fft(re, im);
     const pw = this.pw, kA = this.kA, kLo = this.kLo;
+    let any = false;
+    if (this.dnOn) {
     pw[kA] = 0;
     for (let k = kA; k <= K; k++) { const j = N - k; pw[k + 1] = pw[k] + re[k] * re[k] + im[k] * im[k] + re[j] * re[j] + im[j] * im[j]; } // bin k and its mirror together = both channels' power
     const ps = this.ps, g = this.g, prof = this.prof, full = this.full, a2 = this.a2, sub = this.sub, lo = this.lo, hi = this.hi;
     const avg = this.kAvg, up = this.kUp, fall = this.kFall, open = this.kOpen, close = this.kClose, m0 = this.kM0, m1 = this.kM1;
-    let sum = 0, any = false;
+    let sum = 0;
     for (let k = kLo; k <= K; k++) {
       const a = lo[k], b = hi[k] + 1, pf = (pw[b] - pw[a]) / (b - a);                    // this pitch's level: the average over its close neighbours …
       const q = ps[k], kq = pf > NR_STEP * q ? up : pf < NR_GONE * q ? fall : avg;       // … and over the last moments
@@ -332,10 +408,40 @@ class Denoise {
       const gk = t > g[k] ? open * g[k] + (1 - open) * t : close * g[k] + (1 - close) * t;
       g[k] = gk;
       if (k >= m0 && k < m1) sum -= gk;
-      if (gk < -0.005) { any = true; const c = Math.exp(gk * 0.1151292546), j = N - k; re[k] *= c; im[k] *= c; if (j !== k) { re[j] *= c; im[j] *= c; } }
+      if (gk < -0.005) any = true;
     }
     this.red = pw[K + 1] > this.quiet ? sum / (m1 - m0) : 0; // (the meter: a window with no sound in it at all is not hiss being lowered)
-    if (!any) return; // nothing turned down in this window: it passes as it came (step() fills in whatever no cleaned window covers)
+    }
+    // Tracking Reso: a peak standing out further than this song's peaks usually do loses the extra (up to trMax),
+    // with the bins either side of it; the cut comes in over ~10 ms and lets go over ~150 ms
+    const trG = this.trG;
+    if (this.trOn) {
+      const tr = this.tr, prom = tr.prom, peak = tr.peak, thr = this.trThr, T = this.trT, k0 = tr.k0, k1 = tr.k1, mx = this.trMax, op = this.trOpen, cl = this.trClose;
+      tr.hear(re, im);
+      for (let k = k0 - 2; k <= k1 + 2; k++) T[k] = 0;
+      for (let k = k0; k <= k1; k++) {
+        if (!peak[k]) continue;
+        const ex = Math.min(prom[k], tr.hold[k]) - thr[k]; // it must stand out now and have stood out here for a while
+        if (ex <= 0) continue;
+        const c = -Math.min(mx, ex);
+        if (c < T[k]) T[k] = c;
+        if (c < T[k - 1]) T[k - 1] = c; if (c < T[k + 1]) T[k + 1] = c;
+        const h = c * 0.5; if (h < T[k - 2]) T[k - 2] = h; if (h < T[k + 2]) T[k + 2] = h;
+      }
+      let deep = 0, at = 0;
+      for (let k = k0 - 2; k <= k1 + 2; k++) {
+        const t = T[k], gk = (trG[k] = t < trG[k] ? op * trG[k] + (1 - op) * t : cl * trG[k] + (1 - cl) * t);
+        if (gk < -0.005) any = true;
+        if (-gk > deep) { deep = -gk; at = k; }
+      }
+      this.trNow = deep; this.trAt = at;
+    }
+    if (!any) return;
+    const g = this.g, dnOn = this.dnOn, trOn = this.trOn;
+    for (let k = 1; k <= K; k++) {
+      const gk = (dnOn ? g[k] : 0) + (trOn ? trG[k] : 0);
+      if (gk < -0.005) { const c = Math.exp(gk * 0.1151292546), j = N - k; re[k] *= c; im[k] *= c; if (j !== k) { re[j] *= c; im[j] *= c; } }
+    } // nothing turned down in this window: it passes as it came (step() fills in whatever no cleaned window covers)
     this.fft(im, re); // and back: the same transform with the halves swapped
     const oL = this.oL, oR = this.oR, oW = this.oW, wo = this.wout, cv = this.cover;
     for (let i = 0; i < N; i++) { const j = (p0 + i) & m; oL[j] += re[i] * wo[i]; oR[j] += im[i] * wo[i]; oW[j] += cv[i]; }
@@ -408,7 +514,9 @@ export function defaultParams() {
     // reso: nodes = the frequencies the worker heard ringing, [{ f, cut, thr, span }]: cut (dB) is what a node takes at
     // most, once its tone stands `span` dB past the ring level `thr`. depth scales every cut; q is the bells' width;
     // sens (dB) has them act sooner (+) or later (−). from: the page takes the worker's tones from this frequency up.
-    reso: { on: true, nodes: [], depth: 1, q: 14, sens: 0, from: 1500 },
+    // mode: "classic" (the bells above) or "track" (Tracking: any peak, anywhere, while it stands out; track.thr = the
+    // song's usual peak prominence per TR_OCT octave, learned by the worker)
+    reso: { on: true, mode: "classic", track: null, nodes: [], depth: 1, q: 14, sens: 0, from: 1500 },
     low: { on: true, hp: 30, slope: 12, monoBelow: 120, mono: 0.8, boomFreq: 70, boomCut: 2, boomThresh: -12 },
     tone: { on: true, amount: 1, gains: TONE_BANDS.map(() => 0), top: 0 }, // top: the top trim (dB, ≤ 0), set by measuring
     smart: { on: true, amount: 1, max: 3, speed: 6, gate: 10, ref: null, lvl: -30 }, // ref/lvl: measured by the worker
@@ -495,9 +603,9 @@ export class Chain {
     const sr = this.sr, f = this.f;
     const clipT = p.declip.on && p.declip.amount > 0 && typeof p.declip.peak === "number" ? LIN(p.declip.peak - p.declip.depth) : Infinity;
     this.dc.forEach((d) => { d.T = clipT; d.amount = Math.min(1, Math.max(0, p.declip.amount)); });
-    this.dn.set(p.denoise);
+    this.dn.set(p.denoise); this.dn.setTrack(p.reso);
     let rn = 0;
-    if (p.reso.on && p.reso.depth > 0) for (const nd of p.reso.nodes) {
+    if (p.reso.on && p.reso.depth > 0 && p.reso.mode !== "track") for (const nd of p.reso.nodes) {
       if (rn === RESO_MAX) break;
       if (!(nd.f > 200 && nd.f < sr * 0.45) || !(nd.cut > 0)) continue;
       const o = this.rs[rn++], q = Math.min(30, Math.max(3, p.reso.q));
@@ -610,7 +718,7 @@ export class Chain {
   /** Turn on gathering of what each module did (offline renders). Sums are per sample; divide by n. */
   collect() {
     this.dc.forEach((d) => { d.fixed = 0; d.upMax = 1; });
-    this.stats = { n: 0, smart: 0, smartBusy: 0, smartMax: 0, smartAt: 0, smartF: 0, smartG: 0, smartCut: 0, smartCutF: 0, smartCutAt: 0, smartLift: 0, smartLiftF: 0, smartLiftAt: 0, declip: 0, declipMax: 0, noise: 0, noiseMax: 0, noiseOn: 0, reso: 0, resoMax: 0, boom: 0, mud: 0, fizz: 0, fizz2: 0, fizzMax: 0, tail: 0, punch: 0, stab: 0, lev: 0, levMax: 0, lim: 0, limMax: 0, limBusy: 0,
+    this.stats = { n: 0, smart: 0, smartBusy: 0, smartMax: 0, smartAt: 0, smartF: 0, smartG: 0, smartCut: 0, smartCutF: 0, smartCutAt: 0, smartLift: 0, smartLiftF: 0, smartLiftAt: 0, declip: 0, declipMax: 0, noise: 0, noiseMax: 0, noiseOn: 0, reso: 0, resoMax: 0, resoBusy: 0, resoF: 0, resoOct: TR_OCT.map(() => 0), boom: 0, mud: 0, fizz: 0, fizz2: 0, fizzMax: 0, tail: 0, punch: 0, stab: 0, lev: 0, levMax: 0, lim: 0, limMax: 0, limBusy: 0,
       pkHist: new Uint32Array(2048) }; // pkHist: peak level going into the limiter, 512 steps per 1.0 (so the worker can see the headroom)
   }
 
@@ -638,9 +746,17 @@ export class Chain {
         dn.step(l, r, dc0.x0, dc1.x0);
         xl = dn.ol; xr = dn.or;
         if (listen === "declip") { lis = dn.dl - xl; lisR = dn.dr - xr; haveLis = true; }
-        else if (listen === "denoise") { lis = dn.dl - dn.yl; lisR = dn.dr - dn.yr; haveLis = true; } // what it takes out
+        else if (listen === "denoise" || (listen === "reso" && dn.trOn)) { lis = dn.dl - dn.yl; lisR = dn.dr - dn.yr; haveLis = true; } // what it takes out
         l = dn.yl; r = dn.yr;
         if (st) { const cut = dn.red; st.noise += cut; if (cut > st.noiseMax) st.noiseMax = cut; if (cut > 1 && cut > dn.amount * 0.5) st.noiseOn++; }
+        if (dn.trOn) { // Tracking Reso (it works inside the spectrum engine above)
+          const deep = dn.trNow; this.resoNow = deep;
+          if (st) {
+            st.reso += deep; if (deep > 1) st.resoBusy++;
+            if (deep > st.resoMax) { st.resoMax = deep; st.resoF = (dn.trAt * this.sr) / dn.N; }
+            if (deep > 0.5) st.resoOct[Math.min(TR_OCT.length - 1, Math.max(0, Math.round(Math.log2((dn.trAt * this.sr) / dn.N / TR_OCT[0]))))] += deep;
+          }
+        }
 
         // --- reso: a narrow bell on each frequency that rings. Each one cuts only while its tone stands out of the octave around it
         if (this.rn > 0) {
