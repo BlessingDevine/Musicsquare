@@ -20,19 +20,26 @@ export const GENRES = [
   "R&B",
   "Pop",
   "Country",
-  "EDM",
   "Rock",
+  "Hip Hop",
+  "Trap",
+  "Trapsoul",
   "Afrobeat",
   "Amapiano",
+  "Afro House",
   "Kizomba",
   "Zouk",
-  "Hip Hop",
-  "Trapsoul",
   "Dancehall & Reggae",
   "Reggaeton",
+  "Latin Pop",
+  "EDM",
   "House",
   "Lo-fi",
+  "Lounge",
+  "Jazz",
   "Piano",
+  "World Music",
+  "Healing Music",
   "Dance Remixes",
 ];
 
@@ -103,7 +110,7 @@ export const CHANNELS: Channel[] = [
  */
 export const CATALOGUE = {
   artists: "41",
-  songs: "3,700+",
+  songs: "6,000+", // 6,002 released, 2026-12-13 (was 3,700+)
 } as const;
 
 /**

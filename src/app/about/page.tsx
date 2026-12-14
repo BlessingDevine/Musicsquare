@@ -4,10 +4,16 @@ import { ListenButton } from "@/components/listen-button";
 import { ALL_BLOCKS, CATALOGUE, GENRES, ROSTER, STATION } from "@/lib/station";
 import styles from "./page.module.css";
 
+// The genre count in words, for the headings ("Twenty-four genres"): it follows GENRES.
+const ONES = ["", "-one", "-two", "-three", "-four", "-five", "-six", "-seven", "-eight", "-nine"];
+const genresInWords = (n: number) => (n >= 20 && n < 40 ? `${n < 30 ? "twenty" : "thirty"}${ONES[n % 10]}` : String(n));
+const GENRE_WORDS = genresInWords(GENRES.length);
+const GENRE_TITLE = GENRE_WORDS.charAt(0).toUpperCase() + GENRE_WORDS.slice(1);
+
 export const metadata: Metadata = {
   title: "About",
   description:
-    "Musicsquare Radio is a 24/7 station playing AI-made, human-assisted music across seventeen genres and several languages — over 3,700 songs from 41 artists. Operated by Squaredrum LLC, founded 2024.",
+    "Musicsquare Radio is a 24/7 station playing AI-made, human-assisted music across more than twenty genres and several languages — over 6,000 songs from 41 artists, plus the FRSH Series and house collections. Operated by Squaredrum LLC, founded 2024.",
 };
 
 export default function AboutPage() {
@@ -21,8 +27,8 @@ export default function AboutPage() {
           </h1>
           <p className={styles.lede}>
             {STATION.name} runs twenty-four hours a day, playing music that was
-            made by artificial intelligence and finished by people. One signal,
-            seventeen genres, several languages, and a catalogue of more than three
+            made by artificial intelligence and finished by people. One signal,{" "}
+            {GENRE_WORDS} genres, several languages, and a catalogue of more than six
             thousand songs that exist nowhere else.
           </p>
 
@@ -75,7 +81,7 @@ export default function AboutPage() {
           <div className="wrap">
             <p className="mono eyebrow">What&rsquo;s in rotation</p>
             <h2 className={`display ${styles.h2}`}>
-              Seventeen genres, <em>several languages</em>
+              {GENRE_TITLE} genres, <em>several languages</em>
             </h2>
             <ul className={styles.genres}>
               {GENRES.map((genre) => (
@@ -86,8 +92,9 @@ export default function AboutPage() {
             </ul>
             <p className={`${styles.prose} ${styles.rangeNote}`}>
               Not all of it is in English. The schedule carries a standing French
-              Mix, and the Afro, Latin and Caribbean blocks bring their own
-              languages with them. {ALL_BLOCKS.length} named blocks share the
+              Mix, the Afro, Latin and Caribbean blocks bring their own languages
+              with them, and the World FRSH series travels from Senegal and Cuba
+              to Japan, Türkiye, Lebanon, France and the UK. {ALL_BLOCKS.length} named blocks share the
               signal across a week —{" "}
               <Link href="/schedule">the timetable shows all of them</Link>.
             </p>
@@ -99,14 +106,16 @@ export default function AboutPage() {
           <h2 className={`display ${styles.h2}`}>{STATION.label}</h2>
           <div className={styles.prose}>
             <p>
-              The station is operated by {STATION.label}, an AI record label with
-              close to three hundred artists on it. The label makes the records;
-              the station is where they go — {CATALOGUE.songs} songs so far, and
-              the number goes up every week.
+              The station is operated by {STATION.label}, an AI record label with{" "}
+              {CATALOGUE.artists} artists across eighteen imprints, plus the FRSH
+              Series and house collections that bring in new voices every week.
+              The label makes the records; the station is where they go —{" "}
+              {CATALOGUE.songs} songs so far, and the number goes up every week.
             </p>
             <p>
-              {ROSTER.length} of those artists are featured on this site. The
-              rest are on the air whether or not you have seen their faces.
+              All {ROSTER.length} artists have a portrait on this site. The FRSH
+              and collection voices are on the air whether or not you have seen
+              their faces.
             </p>
             <p>
               It was founded in {STATION.founded} by a Los Angeles based music
