@@ -1,0 +1,23 @@
+{
+  "_about": "Live channels by GENRE (Robert, 2026-12-15). A song goes to the first rule that matches it: an album rule (album title starts with it), then an artist rule (artist slug), then a label rule (label slug). 'home' is the label shown with the channel (art, label-page link). 'slug' keeps a channel's existing link; a new slug starts a new channel. Order here = order on the channels page. Litha Flow and Deejay Zethu also play on Afrobeats via channel-guests.json.",
+  "channels": [
+    { "name": "Pop", "slug": "pop", "home": "wavelight-records", "labels": ["wavelight-records"] },
+    { "name": "R&B / Soul", "slug": "r-and-b-soul", "home": "velvet-noir-records", "labels": ["velvet-noir-records"] },
+    { "name": "Rock", "slug": "rock", "home": "riot-temple", "labels": ["riot-temple"] },
+    { "name": "Around The World", "slug": "world-music", "home": "globe-trotter-ent", "labels": ["globe-trotter-ent"] },
+    { "name": "Healing Music", "slug": "healing-music", "home": "serenity-soundz", "labels": ["serenity-soundz"] },
+    { "name": "Afrobeats", "slug": "afrobeat", "home": "sunflag-africa", "labels": ["sunflag-africa"], "artists": ["bongo-flava-unlckd"] },
+    { "name": "Country", "slug": "country", "home": "redwood-records", "labels": ["redwood-records"] },
+    { "name": "Jazz", "slug": "jazz", "home": "serenity-soundz", "artists": ["jazz-square", "temba-marisol", "blaq-habitat", "bamboo-junction", "sunset-over-yaba"] },
+    { "name": "Lounge", "slug": "lounge", "home": "elemental", "artists": ["lounge-square"] },
+    { "name": "Latin", "slug": "latin-pop", "home": "sol-de-oro-music", "labels": ["sol-de-oro-music", "barrio-sonico"], "albums": ["Cuba FRSH"] },
+    { "name": "Hip Hop / Trap", "slug": "trap", "home": "cartel32", "labels": ["cartel32", "gravedigger-music"] },
+    { "name": "Dancehall", "slug": "dancehall-reggae", "home": "island-fyah-ent", "labels": ["island-fyah-ent"] },
+    { "name": "Afro Roots", "slug": "afro-alternative", "home": "moonroot-afrique", "labels": ["moonroot-afrique"], "artists": ["mbalax-unlckd"], "albums": ["Senegal FRSH"] },
+    { "name": "Lofi / Chill", "slug": "lofi-jazz-instrumental", "home": "elemental", "labels": ["elemental"] },
+    { "name": "Amapiano / Afro House", "slug": "amapiano-afro-house", "home": "piano-nation", "labels": ["piano-nation"] },
+    { "name": "EDM / House", "slug": "edm-house", "home": "waivy-records", "labels": ["waivy-records"] },
+    { "name": "Reggae", "slug": "reggae", "home": "island-fyah-ent", "artists": ["reggae-frsh"] },
+    { "name": "Afro-Caribbean", "slug": "zouk-kompa-and-kizomba", "home": "sembora", "labels": ["sembora"] }
+  ]
+}

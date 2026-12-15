@@ -302,51 +302,69 @@ function toMp3(file) {
 const songKey = (e) => `${e.artist?.slug ?? e.imprint.slug}|${e.album ?? ""}|${e.title.toLowerCase()}`;
 
 // --- channels ----------------------------------------------------------------
-// One live channel per imprint, named for its genre. The rotation is every
-// released song on the imprint, minus ALT takes, keeping one recording per
-// artist + title (the catalogue holds 146 titles recorded twice).
+// Live channels are by GENRE, not by label (Robert, 2026-12-15): channels.json
+// lists them and says which albums, artists and labels feed each one. The
+// rotation is every released song it matches, minus ALT takes, keeping one
+// recording per artist + title (the catalogue holds 146 titles recorded twice).
 
 // Labels whose music is in the catalogue (site, app) but not on air yet.
 const NO_CHANNEL = new Set(JSON.parse(readFileSync(new URL("./channels-off.json", import.meta.url), "utf8")));
 
-// Artists who also play on another label's channel (artist slug → that label's slug):
-// Piano Nation's Litha Flow and Deejay Zethu also play on Afrobeats (Robert, 2026-10-11).
-// A label slug works too, for a whole label (Sol De Oro played on Reggaeton until
-// it got its own Latin Pop channel, 2026-10-13).
+// Artists who ALSO play on another channel (artist slug → the label slug that is that
+// channel's home): Piano Nation's Litha Flow and Deejay Zethu also play on Afrobeats
+// (Robert, 2026-10-11).
 const GUESTS = JSON.parse(readFileSync(new URL("./channel-guests.json", import.meta.url), "utf8"));
+const CHANNELS = JSON.parse(readFileSync(new URL("./channels.json", import.meta.url), "utf8")).channels;
+
+/** The channel a song belongs to: album rule, then artist rule, then label rule. */
+export function channelFor(song, { artistSlug, labelSlug }) {
+  const album = song.album_title ?? "";
+  return CHANNELS.find((c) => (c.albums ?? []).some((a) => album.startsWith(a)))
+    ?? CHANNELS.find((c) => artistSlug && (c.artists ?? []).includes(artistSlug))
+    ?? CHANNELS.find((c) => (c.labels ?? []).includes(labelSlug))
+    ?? null;
+}
 
 async function buildChannels(imprints) {
+  const labelById = new Map([...imprints.values()].map((i) => [i.imprint_id, i]));
+  const artistSlug = new Map((await selectAll(() => db.from("artists").select("artist_id, slug").order("artist_id")))
+    .map((a) => [a.artist_id, a.slug]));
+  const songs = await selectAll(() => db.from("songs")
+    .select("song_id, title, album_title, primary_artist_id, primary_imprint_id, source_path")
+    .in("release_status", ["released_radio", "released_app", "released_public"])
+    .neq("version_type", "alt")
+    .not("duration_ms", "is", null)
+    .order("source_path")
+    .order("song_id"));
+
+  const members = new Map(CHANNELS.map((c) => [c.slug, []]));
+  const homeless = new Map();
+  for (const s of songs) {
+    const label = labelById.get(s.primary_imprint_id)?.slug;
+    if (!label || NO_CHANNEL.has(label)) continue;
+    const who = artistSlug.get(s.primary_artist_id);
+    const ch = channelFor(s, { artistSlug: who, labelSlug: label });
+    if (ch) members.get(ch.slug).push(s);
+    else homeless.set(`${label} / ${s.album_title}`, (homeless.get(`${label} / ${s.album_title}`) ?? 0) + 1);
+    const guestOf = who && GUESTS[who] && CHANNELS.find((c) => c.home === GUESTS[who]);
+    if (guestOf && guestOf !== ch) members.get(guestOf.slug).push(s);
+  }
+  for (const [what, n] of homeless) console.log(`  NO CHANNEL for ${what} (${n} songs): add it to channels.json`);
+
   const built = [];
-  const guestArtists = Object.keys(GUESTS).length
-    ? await selectAll(() => db.from("artists").select("artist_id, slug").in("slug", Object.keys(GUESTS)).order("slug"))
-    : [];
-  for (const imprint of imprints.values()) {
-    if (NO_CHANNEL.has(imprint.slug)) continue;
-    const guests = guestArtists.filter((a) => GUESTS[a.slug] === imprint.slug).map((a) => a.artist_id);
-    const labels = [imprint, ...[...imprints.values()].filter((i) => GUESTS[i.slug] === imprint.slug)].map((i) => i.imprint_id);
-    const songs = await selectAll(() => db.from("songs")
-      .select("song_id, title, primary_artist_id, source_path")
-      .or([`primary_imprint_id.in.(${labels.join(",")})`, ...(guests.length ? [`primary_artist_id.in.(${guests.join(",")})`] : [])].join(","))
-      .in("release_status", ["released_radio", "released_app", "released_public"])
-      .neq("version_type", "alt")
-      .not("duration_ms", "is", null)
-      .order("source_path")
-      .order("song_id"));
+  for (const c of CHANNELS) {
+    const home = [...imprints.values()].find((i) => i.slug === c.home);
+    if (!home) throw new Error(`channels.json: no label ${c.home} for ${c.name}`);
     const seen = new Set();
-    const rotation = songs.filter((s) => {
+    const rotation = members.get(c.slug).filter((s) => {
       const k = `${s.primary_artist_id}|${s.title.toLowerCase()}`;
       return seen.has(k) ? false : (seen.add(k), true);
     });
     if (!rotation.length) continue;
 
-    const genres = [imprint.primary_genre, ...imprint.secondary_genres];
-    // A label can name its channel outright (genre-names.json); otherwise the genres do.
-    const name = parseImprint(imprint.imprint_name).channel ?? genres.join(" / ");
-    const slug = slugify(genres.join(" "));
-
     const playlist = must(await db.from("playlists").upsert({
-      playlist_name: `${name} rotation`, slug: `${slug}-rotation`, playlist_type: "imprint",
-      description: `Live rotation for the ${name} channel, from ${imprint.imprint_name}.`,
+      playlist_name: `${c.name} rotation`, slug: `${c.slug}-rotation`, playlist_type: "imprint",
+      description: `Live rotation for the ${c.name} channel.`,
     }, { onConflict: "slug" }).select().single());
 
     must(await db.from("playlist_songs").delete().eq("playlist_id", playlist.playlist_id));
@@ -355,35 +373,30 @@ async function buildChannels(imprints) {
         playlist_id: playlist.playlist_id, song_id: s.song_id, sort_order: i + j, added_by: "importer",
       }))));
     }
-
-    built.push({ name, slug, imprint, playlist, size: rotation.length });
+    built.push({ ...c, home, playlist, size: rotation.length });
   }
 
-  // Biggest catalogue first: the channels page leads with Pop, R&B, Afrobeats.
-  built.sort((a, b) => b.size - a.size);
-  // One channel per imprint for good. When a label's genre is renamed (Afrobeat
-  // → Afrobeats) its existing channel is renamed in place — same slug, same
-  // epoch — rather than a second channel being created beside it.
-  const existing = await selectAll(() => db.from("radio_stations").select("station_id, slug, related_imprint_id").order("slug"));
+  // A channel keeps its row (and epoch, so it doesn't jump) by slug; a renamed
+  // channel keeps its old link. Order = channels.json order.
+  const existing = await selectAll(() => db.from("radio_stations").select("station_id, slug").order("slug"));
   const kept = new Set();
-  for (const [order, { name, slug, imprint, playlist, size }] of built.entries()) {
-    const prior = existing.find((st) => st.related_imprint_id === imprint.imprint_id) ?? existing.find((st) => st.slug === slug);
+  for (const [order, { name, slug, home, playlist, size }] of built.entries()) {
+    const prior = existing.find((st) => st.slug === slug);
     const row = {
-      station_name: name, station_type: "imprint",
-      related_imprint_id: imprint.imprint_id, playlist_id: playlist.playlist_id,
-      description: `${imprint.imprint_name}, live.`, sort_order: order, status: "active",
+      station_name: name, station_type: "genre",
+      related_imprint_id: home.imprint_id, playlist_id: playlist.playlist_id,
+      description: `${name}, live.`, sort_order: order, status: "active",
     };
-    // epoch is left alone on re-runs so live channels don't jump.
     if (prior) must(await db.from("radio_stations").update(row).eq("station_id", prior.station_id));
     else must(await db.from("radio_stations").insert({ ...row, slug }));
     kept.add(prior?.station_id ?? slug);
-    console.log(`  channel ${name.padEnd(28)} ${size} songs${prior && prior.slug !== slug ? `  (renamed; keeps /${prior.slug})` : ""}`);
+    console.log(`  channel ${name.padEnd(28)} ${size} songs  /${slug}`);
   }
-  // A channel whose label no longer has a rotation goes quiet rather than playing stale songs.
+  // A channel no longer in channels.json (or with no songs) goes quiet rather than playing stale songs.
   for (const st of existing) {
     if (!kept.has(st.station_id)) {
       must(await db.from("radio_stations").update({ status: "archived" }).eq("station_id", st.station_id));
-      console.log(`  channel /${st.slug} archived (no songs)`);
+      console.log(`  channel /${st.slug} archived`);
     }
   }
 }
