@@ -110,7 +110,15 @@ const HERO_EXTRA = [
   ["sunset-over-yaba", "Moonroot Afrique - Afrocentric/Compilations/Sunset Over Yaba/cover.jpg", 0.655, 0.07, 0.86],
   ["dreamy-pop", "Wavelight Records - POP/Compilations/Dreamy Pop/Songs/Dreamy Pop Vol 1/cover.jpg", 0.675, 0.09, 0.8],
   ["zouk-love", "Sembora - Afro-Caribbean/Compilations/Zouk Love/Songs/Zouk Love/cover.jpg", 0.655, 0.07, 0.86],
+  ["latin-vibes", "Barrio Sonico - Reggaeton/Compilations/Latin Vibes/Songs/Cover photo.png", 0.4, 0, 1],
 ];
+
+// Hero photos remade by hand on Nano Banana 3 at 4K (15 Dec 2026: sharpened, or reframed as Robert asked).
+// `--hero` leaves these alone so a re-run never puts the soft or badly framed crops back.
+const HERO_HAND_MADE = new Set([
+  "echo-rae", "danni-blaze", "yano-sky", "vegah-riot", "riven-cole", "j-cruz", "lumi-astra", "pala", "vxnti",
+  "apex", "saka", "nova-liyah", "virgo-dunstan", "ash-revenant", "bongo-flava-unlckd", "zouk-love",
+]);
 
 async function crop([, file, cx, fy, fh], ratio = 0.8) {
   const src = join(IMPRINT, file);
@@ -138,6 +146,10 @@ if (heroAt > -1) {
   const dir = process.argv[heroAt + 1];
   await mkdir(dir, { recursive: true });
   for (const p of [...PORTRAITS, ...HERO_EXTRA].filter((p) => !ONLY || p[0] === ONLY)) {
+    if (HERO_HAND_MADE.has(p[0])) {
+      console.log(`${p[0]}\tHAND-MADE, kept`);
+      continue;
+    }
     const c = await crop(p).catch(() => null);
     if (!c) {
       console.log(`${p[0]}\tMISSING SOURCE\t${p[1]}`);
