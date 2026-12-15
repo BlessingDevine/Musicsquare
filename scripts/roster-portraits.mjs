@@ -90,7 +90,7 @@ const PORTRAITS = [
   ["alina-carisma", `${SDO}/Alina Carisma/Photos/Roster Image.png`, 0.5, 0, 1],
   // Dec 4 2026: crop inside the red sleeve of Cover 1 (her debut album photo), shop shelves left out.
   ["temba-marisol", `${SS}/Temba Marisol/Photos/11.jpg`, 0.5, 0, 1, [`${SS}/Temba Marisol/Photos/11.jpg`, 0.5, 0.06, 0.75]],
-  ["blaq-habitat", `${SS}/Blaq Habitat/Photos/6.jpg`, 0.5, 0.05, 1, [`${SS}/Blaq Habitat/Photos/15.jpg`, 0.5, 0.3, 1]],
+  ["blaq-habitat", `Moonroot Afrique - Afrocentric/Artists/Blaq Habitat/Photos/6.jpg`, 0.5, 0.05, 1, [`Moonroot Afrique - Afrocentric/Artists/Blaq Habitat/Photos/15.jpg`, 0.5, 0.3, 1]],
 ];
 
 // ratio is width / height: 0.8 for the 4:5 roster cards, 1 for the square
