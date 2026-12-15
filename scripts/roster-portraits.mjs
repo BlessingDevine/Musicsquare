@@ -35,7 +35,7 @@ const SS = "Serenity Soundz - Healing Music/Artists";
 // slug, source image, crop centre x, crop top, crop height — all as fractions
 // of the source. Width is always 4:5 of the height.
 const PORTRAITS = [
-  ["fizz", `${S}/Fizz/Photos/Fizz 1.jpg`, 0.5, 0, 1],
+  ["fizz", `${S}/Fizz/Photos/Fizz 1 (cover art).jpg`, 0.5, 0, 1],
   // New look (Oct 2026, the "Holy Moly" era): the close-up, not the full-length shot.
   ["neka", `${S}/Neka/Photos/Neka 1.png`, 0.5, 0, 1],
   // Velvet suit in the leather armchair (Robert, Oct 2026).
@@ -114,7 +114,25 @@ const ONLY = onlyAt > -1 ? process.argv[onlyAt + 1] : null;
 if (ONLY && !PORTRAITS.some((p) => p[0] === ONLY)) throw new Error(`no roster entry "${ONLY}"`);
 
 const preview = process.argv.indexOf("--preview");
-if (preview > -1) {
+// `--hero <dir>`: large 4:5 copies for squaredrum.com's full-height hero photo (Dec 2026). The 960x1200 cards
+// are too soft there on sharp screens, so these go up to 1920x2400 — never larger than the source crop.
+const heroAt = process.argv.indexOf("--hero");
+if (heroAt > -1) {
+  const dir = process.argv[heroAt + 1];
+  await mkdir(dir, { recursive: true });
+  for (const p of PORTRAITS.filter((p) => !ONLY || p[0] === ONLY)) {
+    const c = await crop(p).catch(() => null);
+    if (!c) {
+      console.log(`${p[0]}\tMISSING SOURCE\t${p[1]}`);
+      continue;
+    }
+    const { info } = await c.clone().raw().toBuffer({ resolveWithObject: true });
+    const h = Math.min(2400, info.height);
+    const out = await c.resize(Math.round(h * 0.8), h).jpeg({ quality: 88, mozjpeg: true }).toBuffer();
+    await writeFile(join(dir, `${p[0]}.jpg`), out);
+    console.log(`${p[0]}\t${Math.round(h * 0.8)}x${h}\t${Math.round(out.length / 1024)}KB${h < 1600 ? "\tSMALL SOURCE" : ""}`);
+  }
+} else if (preview > -1) {
   const TW = 200, TH = 250;
   const comps = [];
   let svg = "";
