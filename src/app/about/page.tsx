@@ -13,7 +13,7 @@ const GENRE_TITLE = GENRE_WORDS.charAt(0).toUpperCase() + GENRE_WORDS.slice(1);
 export const metadata: Metadata = {
   title: "About",
   description:
-    "Musicsquare Radio is a 24/7 station playing AI-made, human-assisted music across more than twenty genres and several languages — over 6,000 songs from 41 artists, plus the FRSH Series and house collections. Operated by Squaredrum LLC, founded 2024.",
+    "Musicsquare Radio is a 24/7 station playing AI-made, human-assisted music across more than twenty genres and several languages — over 6,000 songs from 42 artists, plus the FRSH Series and house collections. Operated by Squaredrum LLC, founded 2024.",
 };
 
 export default function AboutPage() {

@@ -109,7 +109,7 @@ export const CHANNELS: Channel[] = [
  * headline numbers, not an inventory.
  */
 export const CATALOGUE = {
-  artists: "41",
+  artists: "42",
   songs: "6,000+", // 6,002 released, 2026-12-13 (was 3,700+)
 } as const;
 
@@ -174,6 +174,7 @@ export const ROSTER: Artist[] = [
   { slug: "throne-static", name: "Throne Static", lane: "Rock", portrait: "/roster/throne-static.jpg", square: "/roster/throne-static-square.jpg" },
   { slug: "alina-carisma", name: "Alina Carisma", lane: "Latin Pop", portrait: "/roster/alina-carisma.jpg", square: "/roster/alina-carisma-square.jpg" },
   { slug: "temba-marisol", name: "Temba Marisol", lane: "Acoustic Jazz", portrait: "/roster/temba-marisol.jpg", square: "/roster/temba-marisol-square.jpg" },
+  { slug: "blaq-habitat", name: "Blaq Habitat", lane: "Afro Jazz", portrait: "/roster/blaq-habitat.jpg", square: "/roster/blaq-habitat-square.jpg" },
 ];
 
 /* ------------------------------------------------------------- the week */
