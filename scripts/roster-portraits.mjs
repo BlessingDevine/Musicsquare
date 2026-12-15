@@ -95,6 +95,23 @@ const PORTRAITS = [
 
 // ratio is width / height: 0.8 for the 4:5 roster cards, 1 for the square
 // drop artwork.
+// Collections in squaredrum.com's hero (--hero only; they have no roster card here). Same [slug, file, cx, fy, fh]
+// crops, title kept out (the four cover crops start right of the cover's title box). Latin Vibes, Meditation, the two
+// Pianos, Country FRSH, Dancehall FRSH and R&B FRSH only have lettered art at full size, so the hero uses their clean 960x1200 cards.
+// crops, title kept out. The FRSH ones come from the Vol I cover art (Robert 2026-12-15: collections show Vol I).
+const HERO_EXTRA = [
+  ["afro-frsh", "Sunflag Africa - Afrobeats/Compilations/Afro FRSH/Cover drafts/art/1 ndebele.png", 0.5, 0.33, 0.67],
+  ["pop-frsh", "Wavelight Records - POP/Compilations/Pop FRSH/Cover 1.png", 0.665, 0.03, 0.53],
+  ["reggae-frsh", "Island Fyah Ent. - Dancehall/Compilations/Reggae FRSH/Cover 1.jpg", 0.55, 0.34, 0.66],
+  ["bongo-flava-unlckd", "Globe Trotter Ent. - World Music/Compilations/Bongo Flava UNLCKD/Cover - no lettering.png", 0.56, 0, 1],
+  ["mbalax-unlckd", "Globe Trotter Ent. - World Music/Compilations/Mbalax UNLCKD/Cover - no lettering.png", 0.48, 0, 1],
+  ["r-and-b-unlckd", "Velvet Noir Records - R&B, Soul/Compilations/R&B UNLCKD/Cover - no lettering.png", 0.52, 0, 1],
+  ["bamboo-junction", "Moonroot Afrique - Afrocentric/Compilations/Bamboo Junction/cover.jpg", 0.655, 0.07, 0.86],
+  ["sunset-over-yaba", "Moonroot Afrique - Afrocentric/Compilations/Sunset Over Yaba/cover.jpg", 0.655, 0.07, 0.86],
+  ["dreamy-pop", "Wavelight Records - POP/Compilations/Dreamy Pop/Songs/Dreamy Pop Vol 1/cover.jpg", 0.675, 0.09, 0.8],
+  ["zouk-love", "Sembora - Afro-Caribbean/Compilations/Zouk Love/Songs/Zouk Love/cover.jpg", 0.655, 0.07, 0.86],
+];
+
 async function crop([, file, cx, fy, fh], ratio = 0.8) {
   const src = join(IMPRINT, file);
   const m = await sharp(src).metadata();
@@ -111,7 +128,7 @@ async function crop([, file, cx, fy, fh], ratio = 0.8) {
 
 const onlyAt = process.argv.indexOf("--only");
 const ONLY = onlyAt > -1 ? process.argv[onlyAt + 1] : null;
-if (ONLY && !PORTRAITS.some((p) => p[0] === ONLY)) throw new Error(`no roster entry "${ONLY}"`);
+if (ONLY && ![...PORTRAITS, ...HERO_EXTRA].some((p) => p[0] === ONLY)) throw new Error(`no roster entry "${ONLY}"`);
 
 const preview = process.argv.indexOf("--preview");
 // `--hero <dir>`: large 4:5 copies for squaredrum.com's full-height hero photo (Dec 2026). The 960x1200 cards
@@ -120,7 +137,7 @@ const heroAt = process.argv.indexOf("--hero");
 if (heroAt > -1) {
   const dir = process.argv[heroAt + 1];
   await mkdir(dir, { recursive: true });
-  for (const p of PORTRAITS.filter((p) => !ONLY || p[0] === ONLY)) {
+  for (const p of [...PORTRAITS, ...HERO_EXTRA].filter((p) => !ONLY || p[0] === ONLY)) {
     const c = await crop(p).catch(() => null);
     if (!c) {
       console.log(`${p[0]}\tMISSING SOURCE\t${p[1]}`);
