@@ -104,7 +104,7 @@ const HERO_EXTRA = [
   ["pop-frsh", "Wavelight Records - POP/Compilations/Pop FRSH/Cover 1.png", 0.665, 0.03, 0.53],
   ["reggae-frsh", "Island Fyah Ent. - Dancehall/Compilations/Reggae FRSH/Cover 1.jpg", 0.55, 0.34, 0.66],
   ["bongo-flava-unlckd", "Globe Trotter Ent. - World Music/Compilations/Bongo Flava UNLCKD/Cover - no lettering.png", 0.56, 0, 1],
-  ["mbalax-unlckd", "Globe Trotter Ent. - World Music/Compilations/Mbalax UNLCKD/Cover - no lettering.png", 0.48, 0, 1],
+  ["mbalax-unlckd", "Globe Trotter Ent. - World Music/Compilations/Mbalax UNLCKD/Cover Image.png", 0.5, 0, 1], // Dec 15 2026: Robert's revised cover photo
   ["r-and-b-unlckd", "Velvet Noir Records - R&B, Soul/Compilations/R&B UNLCKD/Cover - no lettering.png", 0.52, 0, 1],
   ["bamboo-junction", "Moonroot Afrique - Afrocentric/Compilations/Bamboo Junction/cover.jpg", 0.655, 0.07, 0.86],
   ["sunset-over-yaba", "Moonroot Afrique - Afrocentric/Compilations/Sunset Over Yaba/cover.jpg", 0.655, 0.07, 0.86],
