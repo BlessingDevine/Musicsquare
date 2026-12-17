@@ -83,6 +83,7 @@ const JOBS = {
   playlists: (_, apply) => [[cat("playlists.mjs"), ...(apply ? ["--upload"] : [])]],
   canvas: (_, apply) => [[cat("canvas.mjs"), ...(apply ? ["--upload"] : [])]],
   audit: () => [[cat("audit.mjs")]],
+  fingerprints: (_, apply) => [[cat("fingerprints.mjs"), ...(apply ? ["--apply"] : [])]],
   drumroll: () => [[join(REPO, "scripts/newsletter/drumroll.mjs")]],
   drumrollsend: ({ test }, apply) =>
     test?.trim()

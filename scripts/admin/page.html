@@ -469,6 +469,7 @@ const JOBS = [
   { group: "Voiceovers", id: "voiceover", s: "To clean → Cleaned", title: "Clean voiceovers", what: "Takes away room noise, hum and background so only the voice is left. Upload recordings (WAV, MP3, phone memos, even video) or choose a folder, select a file and press Preview to hear it, set the strength by ear, then press Clean and choose where to save. Made for speech: it removes music too.", fields: ["vopanel", "vofmt", "volevel", "vostrength"] },
   { group: "Voiceovers", id: "voices", s: "Voicebox → Artist voices", title: "Artist voices", what: "Gives artists a speaking voice with Voicebox, the voice studio app on this Mac. Make a voice from 10–30 seconds of the artist speaking (you check the words), or pick a ready-made one. Then type lines: each line becomes a clip in VOICEOVERS/Artist voices/<artist>, and every clip is listened back to and flagged if the words don't match. Speaks only; it doesn't sing.", fields: ["vbpanel"] },
   { group: "Images", id: "upscale", s: "upload → upscale → download", title: "Upscale images", what: "Makes images 2× or 4× bigger, 8K, or cleans them up at the same size, with the Kandinsky upscaler on this Mac. Upload, choose the size, press Upscale and watch the progress, then Download: each image is saved next to its original (Change picks another folder). It redraws detail, so for artist faces keep Detail at 0–2 and compare with the original.", fields: ["imgpanel", "upsize", "upcreat", "imggo", "imgprog", "imgresults"] },
+  { group: "Lyrics & art", id: "fingerprints", s: "~7 songs a second", title: "Fingerprint new songs", what: "Listens to released songs that have no sound fingerprint yet and uploads them, so GoSquare can recommend them (For you, Albums for you, autoplay). The Friday release does this by itself; use it after making songs live another way. Preview lists the songs; nothing changes until Do it.", preview: true },
   { group: "Checks", id: "audit", s: "read only", title: "Catalogue check", what: "Reports titles that look like file names, duplicate songs, albums without covers or Canvas, and which artists are missing a bio or photos. Changes nothing." },
 ];
 const ICONS = {
@@ -491,6 +492,7 @@ const ICONS = {
   voiceover: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   voices: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/>',
   upscale: '<path d="M14 3h7v7M21 3l-7 7M10 21H3v-7M3 21l7-7"/>',
+  fingerprints: '<path d="M12 4a8 8 0 0 0-8 8M12 8a4 4 0 0 0-4 4v2M16 12a4 4 0 0 0-4-4M12 12v4a6 6 0 0 1-2 4.5M20 12a8 8 0 0 0-4.7-7.3M16 16a10 10 0 0 1-1 4"/>',
   audit: '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
 };
 const icon = (id) => `<svg class="i" viewBox="0 0 24 24">${ICONS[id] ?? ICONS.audit}</svg>`;

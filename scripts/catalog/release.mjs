@@ -60,3 +60,8 @@ console.log(`\nReleased ${n(songs.length)}. Rebuilding the channels…`);
 const r = spawnSync(process.execPath, [join(here, "ingest.mjs"), "--channels"], { stdio: "inherit" });
 if (r.status !== 0) throw new Error("Channel rebuild failed — run: node scripts/catalog/ingest.mjs --channels");
 console.log("Done: on air everywhere. squaredrum.com refreshes within 5 minutes.");
+
+// Fingerprints so GoSquare can recommend the new songs. A failure here never undoes the release.
+console.log("\nFingerprinting the new songs for GoSquare's recommendations…");
+const f = spawnSync(process.execPath, [join(here, "fingerprints.mjs"), "--apply"], { stdio: "inherit" });
+if (f.status !== 0) console.log("Fingerprints failed — the release is fine. Run Squaredrum Admin → Fingerprint new songs.");
