@@ -103,6 +103,7 @@ const HERO_EXTRA = [
   ["afro-frsh", "Sunflag Africa - Afrobeats/Compilations/Afro FRSH/Cover drafts/art/1 ndebele.png", 0.5, 0.33, 0.67],
   ["pop-frsh", "Wavelight Records - POP/Compilations/Pop FRSH/Cover 1.png", 0.665, 0.03, 0.53],
   ["reggae-frsh", "Island Fyah Ent. - Dancehall/Compilations/Reggae FRSH/Cover 1.jpg", 0.55, 0.34, 0.66],
+  ["80s-retrowave", "Wavelight Records - POP/Compilations/80s Retrowave/Cover Image.jpg", 0.47, 0, 1], // Dec 18 2026: Robert's cover photo, no lettering
   ["bongo-flava-unlckd", "Globe Trotter Ent. - World Music/Compilations/Bongo Flava UNLCKD/Cover - no lettering.png", 0.56, 0, 1],
   ["mbalax-unlckd", "Globe Trotter Ent. - World Music/Compilations/Mbalax UNLCKD/Cover Image.png", 0.5, 0, 1], // Dec 15 2026: Robert's revised cover photo
   ["r-and-b-unlckd", "Velvet Noir Records - R&B, Soul/Compilations/R&B UNLCKD/Cover - no lettering.png", 0.52, 0, 1],
